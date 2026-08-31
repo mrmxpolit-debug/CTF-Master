@@ -1,0 +1,14 @@
+# OS / editor junk
+Thumbs.db
+.DS_Store
+*.log
+
+# Python (unused here but harmless)
+__pycache__/
+*.pyc
+
+# Dashboard/test temp
+node_modules/
+tools/make-icons.ps1
+
+# Local data that shouldn't be versioned (user challenge data lives in browser localStorage, not files — kept for safety anyway)

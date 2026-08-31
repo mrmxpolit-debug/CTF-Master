@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "CTF Master",
+  "version": "1.0.0",
+  "description": "Master-level CTF assistant: instant decoders, cipher sweeps, hash cracking, JWT inspection, stego detection, payloads, and guided playbooks for easy-to-master challenges.",
+  "permissions": ["contextMenus", "activeTab", "scripting", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CTF Master",
+    "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "options_page": "options.html"
+}
