@@ -187,6 +187,29 @@
     return cmd;
   }
 
+  // User-supplied target variables are dropped verbatim into shell commands.
+  // The app never executes them, but validate each against a per-field pattern
+  // and warn so users don't copy an obviously-broken or hostile command.
+  function validateVars(vars) {
+    var warnings = [];
+    var fieldChecks = [
+      { key: 'ip', name: 'IP / host', test: /^[A-Za-z0-9.\-:\/\s]*$/ },
+      { key: 'port', name: 'Port', test: /^\d{1,5}$/ },
+      { key: 'file', name: 'File name', test: /^[A-Za-z0-9._\-\/\\\s]*$/ },
+      { key: 'hash', name: 'Hash', test: /^[0-9a-fA-F\$]*$/ },
+      { key: 'domain', name: 'Domain', test: /^[A-Za-z0-9.\-]*$/ }
+    ];
+    fieldChecks.forEach(function (fc) {
+      var v = vars[fc.key];
+      if (!v) return;
+      if (!fc.test.test(v)) {
+        // Contains shell metacharacters that could break or abuse the command chain.
+        warnings.push('"' + fc.name + '" contains shell metacharacters ( ; & | $ ( ) ` > < ).');
+      }
+    });
+    return warnings;
+  }
+
   window.CTFViews.commands = function (main) {
     main.appendChild(UI.el('h1', '', 'Command Builder'));
     main.appendChild(UI.el('p', 'sub', 'Describe your target or paste context — get categorized, copy-ready shell commands.'));
@@ -245,6 +268,21 @@
       output.innerHTML = '';
       var text = ta.value.trim();
       var vars = { ip: ipIn.value.trim(), port: portIn.value.trim(), file: fileIn.value.trim(), hash: hashIn.value.trim(), domain: domainIn.value.trim() };
+
+      // Responsibility notice — these are attack tooling commands; never run
+      // them against machines you are not authorized to test.
+      var resp = UI.el('p', 'bad-hot');
+      resp.textContent = '⚠ These are offensive-security commands. Only ever run them against systems you own or have explicit written authorization to test. Obtain/verify authorization first.';
+      resp.style.fontSize = '12px';
+      output.appendChild(resp);
+
+      // Surface per-field shell-metacharacter warnings without blocking output.
+      validateVars(vars).forEach(function (w) {
+        var wp = UI.el('p', 'bad', w);
+        wp.style.fontSize = '12px';
+        output.appendChild(wp);
+      });
+
       var detected = autoDetectTools(text);
       var hasAny = Object.keys(detected).length > 0;
       var selectedCats = hasAny ? Object.keys(detected) : Object.keys(CMD_DB);

@@ -22,6 +22,11 @@ document.addEventListener('DOMContentLoaded', function () {
     e.preventDefault();
     chrome.storage.local.get('ctfm_dashboard_url', function (r2) {
       var url = r2.ctfm_dashboard_url || 'http://localhost:8788/';
+      // Only ever open http(s) URLs.
+      try {
+        var u = new URL(url);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') url = 'http://localhost:8788/';
+      } catch (err) { url = 'http://localhost:8788/'; }
       chrome.tabs.create({ url: url });
     });
   };

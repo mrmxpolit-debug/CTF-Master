@@ -8,6 +8,9 @@ var UI = {
     if (html !== undefined) e.innerHTML = html;
     return e;
   },
+  esc: function (s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  },
   copyBtn: function (getText, label) {
     var b = UI.el('button', 'btn btn-xs', label || 'Copy');
     b.onclick = function () {
@@ -41,10 +44,22 @@ var UI = {
     return s;
   }
 };
+window.UI = UI;
 
 (function () {
   var C = window.CTFCore;
   var Store = window.CTFStore;
+
+  // Surface localStorage write failures (quota/private mode) instead of failing
+  // silently. Show once per load.
+  Store.onSaveError = function () {
+    if (window.__ctfm_warned_save) return;
+    window.__ctfm_warned_save = true;
+    var note = UI.el('div', 'bad', 'Warning: could not save to localStorage (quota full or private mode). Your latest changes may not persist.');
+    note.style.margin = '8px 0';
+    var main = document.getElementById('main');
+    if (main) main.insertBefore(note, main.firstChild);
+  };
 
   /* ---------- shell ---------- */
   var NAV = [
@@ -157,10 +172,8 @@ var UI = {
     quick.appendChild(row);
   };
 
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-  UI.esc = esc;
+  // Single escaping source lives on the UI object; internal callers use esc().
+  function esc(s) { return UI.esc(s); }
 
   /* ================= CHALLENGES ================= */
   Views.challenges = function (main) {
@@ -258,11 +271,25 @@ var UI = {
         card.appendChild(fl);
       }
       if (c.url) {
-        var ur = UI.el('div', '');
-        var a = UI.el('a', '', esc(c.url)); a.href = c.url; a.target = '_blank'; a.rel = 'noopener';
-        a.style.color = 'var(--accent2)';
-        ur.appendChild(a);
-        card.appendChild(ur);
+        // Only render safe http(s) links; other schemes (javascript:, data:)
+        // are treated as plain text and never made clickable.
+        var safeUrl = null;
+        try {
+          var u = new URL(c.url);
+          if (u.protocol === 'http:' || u.protocol === 'https:') safeUrl = u.href;
+        } catch (e) { /* not a valid URL */ }
+        if (safeUrl) {
+          var ur = UI.el('div', '');
+          var a = UI.el('a', '', esc(safeUrl)); a.href = safeUrl; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          a.style.color = 'var(--accent2)';
+          ur.appendChild(a);
+          card.appendChild(ur);
+        } else {
+          var ur2 = UI.el('div', '');
+          var sp = UI.el('span', 'muted', 'link: ' + esc(c.url));
+          ur2.appendChild(sp);
+          card.appendChild(ur2);
+        }
       }
       var det = UI.el('details', 'note-box');
       det.appendChild(UI.el('summary', '', 'notes'));
@@ -315,10 +342,28 @@ var UI = {
     imp.onclick = function () { fi.click(); };
     fi.onchange = function () {
       var f = fi.files[0]; if (!f) return;
+      fi.value = '';
       var rd = new FileReader();
       rd.onload = function () {
-        try { Store.importJSON(rd.result); alert('Imported!'); location.reload(); }
-        catch (e) { alert('Import failed: ' + e.message); }
+        var txt = rd.result;
+        var preview;
+        try { var p = JSON.parse(txt); preview = (p && p.challenges ? p.challenges.length : (p && p.data && p.data.challenges ? p.data.challenges.length : 0)); } catch (e) { preview = -1; }
+        // Explicit confirmation before a destructive overwrite, plus backup guidance.
+        var msg = 'Importing will REPLACE current challenges and notes.\n\n' +
+          (preview < 0 ? 'Warning: this does not look like a valid JSON export.' : 'The file contains ~' + preview + ' challenge record(s).\n') +
+          '\nTip: use Settings → Download .json first to back up current data.\n\nImport anyway?';
+        if (!confirm(msg)) return;
+        try {
+          var r = Store.importJSON(txt);
+          if (r.ok) {
+            alert(r.message);
+            location.reload();
+          } else {
+            alert('Import failed: ' + r.message);
+          }
+        } catch (e) {
+          alert('Import error: ' + e.message);
+        }
       };
       rd.readAsText(f);
     };
@@ -334,7 +379,13 @@ var UI = {
     var psave = UI.el('button', 'btn primary', 'Save patterns');
     psave.onclick = function () {
       var arr = pta.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-      for (var i = 0; i < arr.length; i++) { try { new RegExp(arr[i]); } catch (e) { alert('Bad regex: ' + arr[i]); return; } }
+      for (var i = 0; i < arr.length; i++) {
+        try { new RegExp(arr[i]); } catch (e) { alert('Bad regex: ' + arr[i]); return; }
+        if (C.isSafeFlagRegex && !C.isSafeFlagRegex(arr[i])) {
+          alert('Regex rejected (invalid or could cause a hang / ReDoS): ' + arr[i] + '\nSimplify it — avoid nested quantified groups like (a+)+.');
+          return;
+        }
+      }
       Store.setPatterns(arr);
       UI.flash(psave, 'Saved!');
     };

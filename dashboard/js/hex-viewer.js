@@ -8,8 +8,9 @@
   var UI = window.UI;
   var Views = window.CTFViews;
 
-  var CHUNK = 256; // bytes shown per "page" row
-  var PAGE  = 4096; // bytes per virtual row block
+  var CHUNK = 64;   // bytes shown per "page" row
+  var PAGE  = 512;  // bytes per virtual row block (bounds rendered DOM per page)
+  var MAX_FILE_BYTES = 64 * 1024 * 1024; // refuse larger files in-browser
 
   Views.hexviewer = function (main) {
     main.appendChild(UI.el('h1', '', 'Hex Viewer'));
@@ -75,9 +76,14 @@
     var state = { bytes: null, fileName: '', offset: 0, signatures: [], searchOffset: -1 };
 
     function load(file) {
+      if (file.size > MAX_FILE_BYTES) {
+        alert('File is larger than the in-browser limit (' + (MAX_FILE_BYTES / 1048576).toFixed(0) + ' MB) the hex viewer will read. Use the Forensics tools or a local tool for larger files.');
+        return;
+      }
       dz.style.display = 'none';
       controls.style.display = '';
       var rd = new FileReader();
+      rd.onerror = function () { alert('Could not read file.'); dz.style.display = ''; controls.style.display = 'none'; };
       rd.onload = function () {
         state.bytes = new Uint8Array(rd.result);
         state.fileName = file.name;

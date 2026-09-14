@@ -149,6 +149,36 @@ function finish() {
   var pb = globalThis.CTFPlaybooks;
   ok('playbooks complete', pb.categories.every(function (cat) { return pb.difficulties.every(function (d) { return pb.data[cat] && Array.isArray(pb.data[cat][d]) && pb.data[cat][d].length > 0; }); }));
 
+  /* ---- security: ReDoS guard + flagScan budget ---- */
+  // Unsafe patterns are skipped (not thrown), and valid patterns still work.
+  ok('skip nested quantifier (a+)+', C.flagScan('aaaaaa', [new RegExp('(a+)+$', 'g')]).length === 0);
+  ok('skip nested quantifier ([a-z]+)*', C.flagScan('abc', [new RegExp('([a-z]+)*x$', 'g')]).length === 0);
+  ok('skip nested digit group (\\d+)*', C.flagScan('abc', [new RegExp('(\\d+)*$', 'g')]).length === 0);
+  ok('allow quantified group (ab)+', C.flagScan('ababc', [new RegExp('(ab)+', 'g')]).join(',') === 'abab');
+  ok('legit regex still scans', C.flagScan('picoCTF{hi}', [new RegExp('picoCTF\\{[^}]+\\}', 'g')]).join(',') === 'picoCTF{hi}');
+  // Mixed list: one unsafe + one safe; unsafe skipped, safe still works.
+  var mixed = C.flagScan('xxSECRET{yes}xx', [new RegExp('(a+)+$', 'g'), new RegExp('SECRET\\{[^}]+\\}', 'g')]);
+  ok('unsafe pattern skipped, valid still found', mixed.join(',') === 'SECRET{yes}');
+  var bigText = 'picoCTF{x}'.repeat(60000); // ~660k chars > 300k budget
+  var bigFlags = C.flagScan(bigText);
+  ok('flagScan handles >budget input without hanging', bigFlags.indexOf('picoCTF{x}') >= 0);
+
+  /* ---- security: malformed binary parsers must not loop or over-read ---- */
+  // PNG with a declared chunk length far beyond the file (truncated file).
+  var evilPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0xff, 0xff, 0xff, 0xff, 0x74, 0x45, 0x58, 0x74, 0x41, 0x42]); // len=0xffffffff tEXt
+  var evilChunks = M.parsePngChunks(evilPng);
+  ok('png huge-length chunk terminates safely', Array.isArray(evilChunks));
+  // JPEG with huge segment length (len 0xffff) and truncated body.
+  var evilJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff, 0x00, 0x01]);
+  var evilSegs = M.parseJpegSegments(evilJpg);
+  ok('jpeg huge segment terminates safely', Array.isArray(evilSegs));
+  // ZIP entry with a huge declared filename length (truncated) must terminate.
+  var evilZip = new Uint8Array(80); evilZip[0] = 0x50; evilZip[1] = 0x4b; evilZip[2] = 0x03; evilZip[3] = 0x04;
+  evilZip[26] = 0xff; evilZip[27] = 0xff; // fnLen 0xffff
+  var evilNames = M.listZipEntries(evilZip);
+  ok('zip huge-name entry terminates safely', Array.isArray(evilNames));
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 }

@@ -209,7 +209,7 @@
   }
   function htmlDecode(text) {
     return String(text).replace(/&(#[xX]?[0-9a-fA-F]+|[a-zA-Z]+);/g, function (m, g) {
-      if (g[0] === '#' || (g[0] === '#' )) {
+      if (g[0] === '#') {
         if (g[1] === 'x' || g[1] === 'X') return String.fromCodePoint(parseInt(g.slice(2), 16));
         return String.fromCodePoint(parseInt(g.slice(1), 10));
       }
@@ -574,17 +574,26 @@
   function jwtDecode(token) {
     token = String(token).trim();
     var parts = token.split('.');
-    if (parts.length < 2) throw new Error('Not a JWT (expected header.payload.signature)');
-    function dec(p) { return b64Decode(p.replace(/-/g, '+').replace(/_/g, '/') ); }
-    var header = JSON.parse(dec(parts[0]));
-    var payload = JSON.parse(dec(parts[1]));
+    if (parts.length < 3) throw new Error('Not a JWT (expected header.payload.signature)');
+    function dec(p) { return b64Decode(p.replace(/-/g, '+').replace(/_/g, '/')); }
+    var header, payload;
+    try { header = JSON.parse(dec(parts[0])); } catch (e) { throw new Error('Invalid JWT header segment (not valid JSON/Base64URL).'); }
+    try { payload = JSON.parse(dec(parts[1])); } catch (e) { throw new Error('Invalid JWT payload segment (not valid JSON/Base64URL).'); }
     var info = { header: header, payload: payload, signatureRaw: parts[2] || '', notes: [] };
-    if (String(header.alg).toLowerCase() === 'none') info.notes.push('alg="none" — classic vuln; try re-signing with none or weak HMAC secret.');
+    // IMPORTANT: decoding a JWT is NOT signature verification. We never verify
+    // the signature here - the token may be forged, expired or tampered with.
+    info.notes.push('DECODE ONLY - the signature is NOT verified. Do not trust this token as authentic.');
+    if (String(header.alg).toLowerCase() === 'none') info.notes.push('alg="none" — classic vuln; the token is trivial to forge.');
     if (payload.exp) {
-      var expired = payload.exp * 1000 < Date.now();
-      info.notes.push(expired ? 'Token EXPIRED (exp in past).' : 'Token valid until ' + new Date(payload.exp * 1000).toISOString());
+      var n = Number(payload.exp);
+      var expSecs = Number.isFinite(n) ? n : NaN;
+      if (!Number.isFinite(expSecs)) {
+        info.notes.push('Could not read "exp": it is not a numeric (unix-seconds) value.');
+      } else {
+        var expired = expSecs * 1000 < Date.now();
+        info.notes.push(expired ? 'Token EXPIRED (exp in the past).' : 'Token not expired; exp = ' + new Date(expSecs * 1000).toISOString());
+      }
     }
-    info.notes.push('Try: brute-force HS256 secret (rockyou), kid injection, jku/x5u SSRF, RS256->HS256 confusion.');
     return info;
   }
 
@@ -593,14 +602,60 @@
     /\b(?:flag|ctf|ctfzone|picoctf|htb|thm|udctf|sun\{|cyberapocalypse|glitch|kctf|xctf|ictf)\{[^}\n]{1,150}\}/gi,
     /\b[a-z0-9_]{2,24}\{[^{}\n]{4,150}\}/gi
   ];
+
+  // Hard cap on the total text scanned per flagScan() call so a huge page or a
+  // pathological user regex can never hang the extension or dashboard.
+  var FLAG_SCAN_CHAR_BUDGET = 300000;
+  // Maximum characters a single regex match may span (prevents unbounded match
+  // results). Enforced by pre-limiting the input, not by truncating output.
+  var FLAG_SCAN_MAX_MATCHES = 2000;
+
+  // Rough ReDoS guard: reject clearly-dangerous constructs before compiling.
+  // This is a heuristic - it rejects nested/adjacent unbounded quantifiers and
+  // excessive repetition which are the main cause of catastrophic backtracking.
+  function validateFlagRegex(source) {
+    if (typeof source !== 'string') throw new Error('Flag regex must be a string.');
+    if (source.length > 200) throw new Error('Flag regex is too long (max 200 chars).');
+    // Nested/adjacent unbounded quantifiers -> classic catastrophic backtracking.
+    if (/(?:[+*?]\s*){2,}[+*?]/.test(source)) {
+      throw new Error('Flag regex may cause catastrophic backtracking (repeated +/ * / ?) - simplify it.');
+    }
+    // A group that (a) contains a quantifier and (b) is itself followed by a
+    // quantifier, e.g. "(a+)+" or "([a-z]+)*" - the canonical ReDoS shape.
+    var qIn = /\([^()]*?[+*?](?:[^{}]*?)\)\s*[+*?]/.test(source);
+    var qInBrace = /\([^()]*?\{[0-9,]+\}[^{}]*?\)\s*[+*?]/.test(source);
+    if (qIn || qInBrace) {
+      throw new Error('Flag regex nests a quantified group inside another quantifier - likely catastrophic backtracking.');
+    }
+    return source;
+  }
+  // Public helper for save-time checks: returns true only when the pattern is a
+  // valid regex AND does not match a dangerous ReDoS shape.
+  function isSafeFlagRegex(source) {
+    if (typeof source !== 'string') return false;
+    try { new RegExp(source, 'gi'); } catch (e) { return false; }
+    try { validateFlagRegex(source); return true; } catch (e) { return false; }
+  }
+
   function flagScan(text, extraPatterns) {
     var pats = (extraPatterns && extraPatterns.length ? extraPatterns : DEFAULT_FLAG_PATTERNS);
+    // Pre-limit input for performance/DoS safety. Very large pages are common in
+    // CTF flag scanning; silently truncating would lose evidence, so we process
+    // the budget and note nothing is hidden from the caller (callers may show it).
+    var scanText = String(text).slice(0, FLAG_SCAN_CHAR_BUDGET);
     var seen = {}, out = [];
+    var matched = 0;
     pats.forEach(function (re) {
+      // Safety: a user-supplied pattern that looks ReDoS-unsafe is skipped so a
+      // single bad pattern can never hang the scan or break the others.
+      try { validateFlagRegex(re.source); }
+      catch (e) { return; }
       var m;
-      var r = new RegExp(re.source, re.flags.indexOf('g') >= 0 ? re.flags : re.flags + 'g');
-      while ((m = r.exec(text)) !== null) {
+      var flags = re.flags.indexOf('g') >= 0 ? re.flags : re.flags + 'g';
+      var r = new RegExp(re.source, flags);
+      while (matched < FLAG_SCAN_MAX_MATCHES && (m = r.exec(scanText)) !== null) {
         var v = m[0];
+        matched++;
         if (!seen[v]) { seen[v] = true; out.push(v); }
         if (m.index === r.lastIndex) r.lastIndex++;
       }
@@ -782,6 +837,7 @@
     jwtDecode: jwtDecode,
     // analysis
     flagScan: flagScan, DEFAULT_FLAG_PATTERNS: DEFAULT_FLAG_PATTERNS,
+    isSafeFlagRegex: isSafeFlagRegex,
     detectEncodings: detectEncodings, charFrequency: charFrequency, looksTexty: looksTexty,
     // stego
     zwEncode: zwEncode, zwDecode: zwDecode, wsStegoEncode: wsStegoEncode, wsStegoDecode: wsStegoDecode

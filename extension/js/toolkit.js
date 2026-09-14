@@ -34,6 +34,9 @@ function initToolkit(root, opts) {
     if (html !== undefined) e.innerHTML = html;
     return e;
   }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
   function copyBtn(getText, label) {
     var b = el('button', 'btn btn-xs', label || 'Copy');
     b.onclick = function () {
@@ -313,7 +316,7 @@ function initToolkit(root, opts) {
       res.appendChild(info);
       fr.letters.filter(function (l) { return l.count; }).forEach(function (l) {
         var bar = el('div', 'freqbar');
-        bar.innerHTML = '<span>' + l.letter.toUpperCase() + '</span><i style="width:' + Math.min(100, l.pct * 6) + '%"></i><em>' + l.count + '</em>';
+        bar.innerHTML = '<span>' + esc(l.letter.toUpperCase()) + '</span><i style="width:' + Math.min(100, l.pct * 6) + '%"></i><em>' + l.count + '</em>';
         res.appendChild(bar);
       });
     };
@@ -375,9 +378,14 @@ function initToolkit(root, opts) {
       goBtn.disabled = true; goBtn.textContent = 'Trying ' + words.length + ' candidates...';
       C.crackHash(h, words, algo).then(function (r) {
         goBtn.disabled = false; goBtn.textContent = 'Crack it';
-        crackOut.appendChild(r.found
-          ? el('p', 'good', 'CRACKED → "' + r.found + '" after ' + r.tried + ' tries.')
-          : el('p', 'muted', 'No match after ' + r.tried + ' tries. Bigger wordlist needed (rockyou + rules).'));
+        var msg = document.createElement('p');
+        // r.found comes from the (possibly user-supplied) wordlist - render as
+        // text to avoid DOM-XSS.
+        msg.textContent = r.found
+          ? 'CRACKED → "' + r.found + '" after ' + r.tried + ' tries.'
+          : 'No match after ' + r.tried + ' tries. Bigger wordlist needed (rockyou + rules).';
+        msg.className = r.found ? 'good' : 'muted';
+        crackOut.appendChild(msg);
       });
     };
     w.appendChild(inputRow('Target hash', target));
@@ -475,7 +483,11 @@ function initToolkit(root, opts) {
       P[sel.value].forEach(function (pl) {
         if (q && pl.toLowerCase().indexOf(q) < 0) return;
         var item = el('div', 'payload');
-        var code = el('code', 'breakall', pl);
+        // Payloads can contain <script>, <img onerror>, SSTI etc. Always render
+        // as text so they can never execute inside the extension UI (DOM-XSS).
+        var code = document.createElement('code');
+        code.className = 'breakall';
+        code.textContent = pl;
         item.appendChild(code);
         item.appendChild(copyBtn(pl));
         list.appendChild(item);

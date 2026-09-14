@@ -10,9 +10,9 @@ A master-level CTF solving toolkit: **browser extension** (works alongside any C
 
 ### Dashboard
 ```
-Double-click  start-dashboard.bat        → http://localhost:8788/
+Double-click  start-dashboard.bat        → http://localhost:8788/dashboard/index.html
 ```
-(Uses Node if available, falls back to Python. You can also just open `dashboard/index.html` directly — only SHA-384/512 hashing needs the server.)
+(Root URL `/` redirects to the canonical dashboard URL. You can also just open `dashboard/index.html` directly — only SHA-384/512 hashing needs the server.)
 
 ### Browser extension (Chrome / Edge / Brave)
 1. Open `chrome://extensions` (or `edge://extensions`)
@@ -60,21 +60,57 @@ ctf-master/
 │   ├── background.js   # context menus + page scanning
 │   ├── popup.html/js   # quick toolbox (6 tabs)
 │   ├── analyzer.html   # full-page version for big inputs
-│   └── options.html    # custom flag regexes + dashboard URL
+│   ├── options.html    # custom flag regexes + dashboard URL
+│   └── js/
+│       └── shared/     # packaged copies of canonical shared/ (auto-synced)
 ├── dashboard/          # local web app
 │   ├── index.html
 │   └── js/             # store + views (analyzer, commands, hex, labs, forensics…)
-├── shared/             # core engine used by BOTH
+├── shared/             # core engine used by BOTH (canonical source)
 │   ├── ctf-core.js     # codecs/ciphers/hashes/xor/stego/detection
 │   ├── magics.js       # file signatures + forensics parsers
 │   ├── payloads.js     # payload reference
 │   ├── playbooks.js    # guided solving paths data
 │   └── wordlists.js    # built-in crack wordlist
-├── tools/serve.js      # tiny static server (port 8788)
-└── tools/test-core.js  # 83 unit tests (run: node tools/test-core.js)
+└── tools/
+    ├── serve.js                   # local-only static server (bound to 127.0.0.1)
+    ├── sync-extension-shared.js   # copies shared/ -> extension/js/shared/
+    ├── test-core.js               # core/magics regression + security tests
+    ├── test-store.js              # localStorage store safety tests
+    ├── test-dashboard.js          # dashboard UI escaping/rendering safety tests
+    ├── test-server.js             # end-to-end server security tests
+    ├── test-extension-runtime.js  # extension dependency regression tests
+    └── test-extension-shared-sync.js  # byte-for-byte sync verification
+```
+
+Run the full suite with `tools\run-tests.bat` (no npm install needed — zero dependencies):
+
+```
+93 core  +  30 store  +  13 dashboard-UI  +  27 server-security  +  20 extension-shared-sync  +  44 extension-runtime  =  227 tests
+```
+
+Sync extension shared files manually (explicit maintenance command):
+```
+node tools\sync-extension-shared.js
+```
+Verify sync integrity (runs during normal test suite):
+```
+node tools\test-extension-shared-sync.js
 ```
 
 ## Notes & limits
 - Hash cracking is dictionary-based against the built-in list (or paste your own) — for real work pipe hashes into `hashcat`/`john` with rockyou.
 - SHA-384/512 need WebCrypto: open the dashboard through `start-dashboard.bat`, or use the extension pages.
 - All challenge data stays in your browser's localStorage — use Settings → Export before clearing browser data.
+
+## Security & responsible use
+- **Authorization only.** These are offensive tooling (scanning, cracking, payloads, command builder). Only ever use them against systems you own or have explicit written authorization to test. Verify authorization before engaging any target.
+- **Local-only server.** `tools/serve.js` binds to `127.0.0.1` by default and is not exposed to your network. LAN binding is opt-in via an explicit `HOST=<ip>` only — intended for isolated lab networks.
+- **No telemetry / no network.** Everything runs locally in your browser; no analytics, no SaaS, no outbound calls. User-supplied data never leaves your machine.
+- **Input treated as untrusted.** Page text, uploaded files, wordlists, challenge URLs and regex patterns are handled as data, never executed:
+  - Challenge links only open for `http`/`https` URLs (`noopener noreferrer`).
+  - Payload references and crack results are rendered as text (no `innerHTML`) — no stored/reflected XSS.
+  - Stored JSON is sanitized against prototype-pollution (`__proto__`/`constructor`) and schema-validated on import (with confirmation + accepted/rejected counts); corrupt data is backed up, never silently destroyed.
+  - Flag-scan regexes from Settings are checked for catastrophic-backtracking (ReDoS) shapes and the scanner caps input length and match count.
+  - In-browser file parsing is capped (64 MB) so huge/malformed files can't freeze or exhaust the browser; file parsers are bounds-checked (PNG/JPEG/ZIP).
+- **Warnings surfaced in-app** for hostile files, quota/private-mode save failures, and shell-metacharacters in the command builder target fields. The command builder only *copies* commands — it never executes them on your behalf.

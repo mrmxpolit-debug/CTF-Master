@@ -1,14 +1,81 @@
-# OS / editor junk
+# ---------------------------------------------------------------------------
+# CTF Master — .gitignore
+# Patterns below must never hide application source, test fixtures, icons,
+# the dashboard, the extension, or useful development scripts such as
+# tools/make-icons.ps1 and tools/serve.js.
+# ---------------------------------------------------------------------------
+
+# --- Operating system / editor ---
 Thumbs.db
+Desktop.ini
 .DS_Store
+ehthumbs.db
+*.swp
+*.swo
+*~.tmp
+
+# --- IDE ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea/
+*.iml
+*.ipr
+*.iws
+project/
+
+# --- Logs / temp / crash ---
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+lerna-debug.log*
+*.tmp
+.cache/
+tmp/
 
-# Python (unused here but harmless)
-__pycache__/
-*.pyc
-
-# Dashboard/test temp
+# --- JavaScript / Node build & coverage output ---
 node_modules/
-tools/make-icons.ps1
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.eslintcache
 
-# Local data that shouldn't be versioned (user challenge data lives in browser localStorage, not files — kept for safety anyway)
+# --- Python cache / virtual envs ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+ENV/
+.python-version
+.mypy_cache/
+.ruff_cache/
+
+# --- Environment & secrets (keep the tracked example trackable) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials
+secrets
+
+# --- Local challenge exports, notes, backups, target data ---
+# User challenge data normally lives in the browser (localStorage). If data is
+# exported or dumped next to the repo, keep it local. Example-specific samples
+# that must remain tracked belong in an explicit fixtures folder excluded from
+# the broad patterns below (do not add broad "*.json" ignores here).
+*.bak
+*.backup
+backups/
+exports/
+challenge-notes/
+targets/
+evidence/

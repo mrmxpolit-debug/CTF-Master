@@ -6,9 +6,14 @@
   var UI = window.UI;
   var Views = window.CTFViews;
 
+  var MAX_FILE_BYTES = 64 * 1024 * 1024;
+
   Views.forensics = function (main) {
     main.appendChild(UI.el('h1', '', 'Forensics'));
     main.appendChild(UI.el('p', 'sub', 'Everything runs locally in your browser — files never leave your machine.'));
+    var warn = UI.el('p', 'bad-hot', '⚠ Browser parsing is best-effort and is NOT a malware sandbox. For suspicious or malicious samples, work in an isolated lab VM — never open them on a host you care about.');
+    warn.style.fontSize = '12px';
+    main.appendChild(warn);
 
     var dz = UI.el('div', 'dropzone', '<b>Drop a file here</b> or click to choose<br><span class="muted">images, archives, pcap, dumps — anything</span>');
     var fi = document.createElement('input'); fi.type = 'file'; fi.style.display = 'none';
@@ -26,8 +31,14 @@
     main.appendChild(results);
 
     function analyze(file) {
+      if (file.size > MAX_FILE_BYTES) {
+        results.innerHTML = '';
+        results.appendChild(UI.el('p', 'bad', 'File is larger than the in-browser limit (' + (MAX_FILE_BYTES / 1048576).toFixed(0) + ' MB). The browser would be too slow / may freeze — use local tools (binwalk, volatility) for this one.'));
+        return;
+      }
       results.innerHTML = '';
       var rd = new FileReader();
+      rd.onerror = function () { results.innerHTML = ''; results.appendChild(UI.el('p', 'bad', 'Could not read the file.')); };
       rd.onload = function () {
         var bytes = new Uint8Array(rd.result);
 
@@ -70,7 +81,8 @@
             var pc = UI.section(results, 'PNG chunks');
             png.forEach(function (ch) {
               var line = UI.el('div', 'kv');
-              line.innerHTML = '<b>' + ch.type + '</b> <span class="muted">len=' + ch.length + '</span>';
+              // PNG chunk type is 4 arbitrary bytes from the file — escape it.
+              line.innerHTML = '<b class="breakall">' + UI.esc(ch.type) + '</b> <span class="muted">len=' + ch.length + '</span>';
               pc.appendChild(line);
               if (ch.preview) {
                 pc.appendChild(UI.pre(ch.preview, '80px'));

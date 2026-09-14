@@ -159,32 +159,38 @@
     return map;
   }
 
-  /* PNG chunk parser — surfaces tEXt/zTXt/iTXt metadata (common CTF hiding spot) */
+  /* PNG chunk parser — surfaces tEXt/zTXt/iTXt metadata (common CTF hiding spot).
+     Bounds-safe: every advance is validated so malformed lengths can never read
+     out of bounds or loop forever. */
   function parsePngChunks(bytes) {
     var magic = [0x89, 0x50, 0x4e, 0x47];
     for (var i = 0; i < 4; i++) if (bytes[i] !== magic[i]) return null;
-    var off = 8, chunks = [];
+    var off = 8, chunks = [], maxChunks = 200000;
     while (off + 8 <= bytes.length) {
+      if (chunks.length >= maxChunks) break;
       var len = (bytes[off] << 24 | bytes[off + 1] << 16 | bytes[off + 2] << 8 | bytes[off + 3]) >>> 0;
       var type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
       var dataStart = off + 8;
+      var dataEnd = dataStart + len;
+      // Malformed: declared length runs past the end of the file.
+      if (dataEnd + 4 > bytes.length) break;
       chunks.push({ type: type, length: len, offset: dataStart });
       if (type === 'tEXt' || type === 'iTXt') {
-        var data = bytesToLatin(bytes.subarray(dataStart, Math.min(dataStart + len, dataStart + 500)));
-        chunks[chunks.length - 1].preview = data;
+        var dataEndCap = Math.min(dataEnd, dataStart + 500);
+        chunks[chunks.length - 1].preview = bytesToLatin(bytes.subarray(dataStart, dataEndCap));
       }
       if (type === 'IEND') break;
-      off = dataStart + len + 4; // skip data + CRC
-      if (len === 0 || off <= dataStart) break;
+      off = dataEnd + 4; // skip data + CRC
     }
     return chunks;
   }
 
-  /* JPEG segment parser — surfaces APPn comments/markers */
+  /* JPEG segment parser — surfaces APPn comments/markers. Bounds-safe. */
   function parseJpegSegments(bytes) {
     if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-    var off = 2, segs = [];
+    var off = 2, segs = [], maxSegs = 50000;
     while (off + 4 <= bytes.length) {
+      if (segs.length >= maxSegs) break;
       if (bytes[off] !== 0xff) break;
       var marker = bytes[off + 1];
       if (marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { off += 2; continue; }
@@ -192,7 +198,10 @@
       var name = marker === 0xfe ? 'COM (comment!)' : marker >= 0xe0 && marker <= 0xef ? ('APP' + (marker - 0xe0)) : ('marker 0x' + marker.toString(16));
       var seg = { marker: name, offset: off, length: len };
       if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef)) {
-        seg.preview = bytesToLatin(bytes.subarray(off + 4, Math.min(off + 2 + len, off + 4 + 400)));
+        var segEnd = off + 2 + len;
+        if (segEnd <= bytes.length) {
+          seg.preview = bytesToLatin(bytes.subarray(off + 4, Math.min(segEnd, off + 4 + 400)));
+        }
       }
       segs.push(seg);
       off += 2 + len;
@@ -201,16 +210,23 @@
     return segs;
   }
 
-  /* ZIP central directory listing (names only, no decompression) */
+  /* ZIP central directory listing (names only, no decompression). Bounds-safe
+     and never decompresses — a ZIP bomb can therefore not expand in memory. */
   function listZipEntries(bytes) {
     var names = [];
     var i = 0;
+    var maxEntries = 100000;
     while (i < bytes.length - 4) {
+      if (names.length >= maxEntries) break;
       if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) {
-        var fnLen = bytes[i + 26] | (bytes[i + 27] << 8);
-        var exLen = bytes[i + 28] | (bytes[i + 29] << 8);
-        var name = bytesToLatin(bytes.subarray(i + 30, i + 30 + fnLen));
-        names.push({ name: name, offset: i, compressedSize: (bytes[i + 20]) | (bytes[i + 21] << 8) | (bytes[i + 22] << 16) | (bytes[i + 23] << 24) >>> 0, flagEncrypted: !!(bytes[i + 6] & 1) });
+        var fnLen = (bytes[i + 26] | (bytes[i + 27] << 8)) & 0xffff;
+        var exLen = (bytes[i + 28] | (bytes[i + 29] << 8)) & 0xffff;
+        var nameStart = i + 30;
+        if (nameStart + fnLen > bytes.length) break; // malformed name length
+        var name = bytesToLatin(bytes.subarray(nameStart, nameStart + fnLen));
+        // Unsigned 32-bit compressed size (fixes prior sign/precedence bug).
+        var compSize = ((bytes[i + 20] >>> 0) | (bytes[i + 21] << 8) | (bytes[i + 22] << 16) | (bytes[i + 23] << 24)) >>> 0;
+        names.push({ name: name, offset: i, compressedSize: compSize, flagEncrypted: !!(bytes[i + 6] & 1) });
         i += 30 + fnLen + exLen;
       } else i++;
     }

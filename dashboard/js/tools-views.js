@@ -135,7 +135,7 @@
         ' <span class="muted">(English ≈ 0.0667 · random ≈ 0.0385 · polyalphabetic between)</span>'));
       fr.letters.filter(function (l) { return l.count; }).slice(0, 14).forEach(function (l) {
         var bar = UI.el('div', 'freqbar');
-        bar.innerHTML = '<span>' + l.letter.toUpperCase() + '</span><i style="width:' + Math.min(100, l.pct * 6) + '%"></i><em>' + l.count + '</em>';
+        bar.innerHTML = '<span>' + UI.esc(l.letter.toUpperCase()) + '</span><i style="width:' + Math.min(100, l.pct * 6) + '%"></i><em>' + l.count + '</em>';
         cipOut.appendChild(bar);
       });
     };
@@ -217,7 +217,10 @@
       crackBtn.disabled = true;
       C.crackHash(h, words, algo).then(function (r) {
         crackBtn.disabled = false;
-        crackOut.appendChild(r.found ? UI.el('p', 'good', 'CRACKED → "' + r.found + '"') : UI.el('p', 'muted', 'No match in ' + r.tried + ' candidates.'));
+        var p = UI.el('p', r.found ? 'good' : 'muted');
+        // r.found may come from a user-supplied wordlist — render as text.
+        p.textContent = r.found ? 'CRACKED → "' + r.found + '"' : 'No match in ' + r.tried + ' candidates.';
+        crackOut.appendChild(p);
       });
     };
 
@@ -229,6 +232,7 @@
       jout.innerHTML = '';
       try {
         var jd = C.jwtDecode(state.text);
+        jout.appendChild(UI.el('p', 'hint', 'DECODE ONLY — the signature is NOT verified. This tool does not authenticate the token.'));
         jout.appendChild(UI.el('b', '', 'Header'));
         jout.appendChild(UI.pre(JSON.stringify(jd.header, null, 2)));
         jout.appendChild(UI.el('b', '', 'Payload'));
