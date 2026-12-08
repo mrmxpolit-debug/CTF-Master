@@ -16,7 +16,9 @@ const FILES = [
   'wordlists.js',
   'payloads.js',
   'magics.js',
-  'playbooks.js'
+  'playbooks.js',
+  'ctf-solver.js',
+  'ctf-challenge-solver.js'
 ];
 
 console.log('Syncing shared/ -> extension/js/shared/');

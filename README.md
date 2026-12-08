@@ -35,11 +35,14 @@ Double-click  start-dashboard.bat        → http://localhost:8788/dashboard/ind
 | Hashes | MD5/SHA-1/SHA-256 compute + wordlist cracking + hash type identification |
 | JWT | Decode header/payload, expiry check, vuln hints (alg=none, kid injection…) |
 | XOR | Keyed XOR + scored single-byte brute force |
+| Auto Solver | Recursive detection and solving of chained encodings |
+| Question Solver | Parses challenge questions, extracts candidate answers and ranks them using evidence |
 | Payloads | SQLi/XSS/SSTI/LFI/NoSQL/XXE/SSRF/cmd-injection quick copy |
 
 Right-click menu also works with no selection: *Scan page for flags* grabs page text and hunts flag patterns (`flag{}`, `picoCTF{}`, custom regex from Settings).
 
 ### Dashboard
+- **Auto Solver & Question Solver** — recursively solve encoding chains; parse structured challenge questions, extract answer candidates and rank results with evidence.
 - **Smart Analyzer** — paste a challenge description: get instant categorization (Web/Crypto/Forensics/Rev/Pwn/OSINT/Misc), difficulty estimate (Easy → Master), suggested tools, prioritized attack plan with one-click log to tracker.
 - **Challenge Tracker** — every challenge by event/category/difficulty/status with notes, flags, links, search/filters, progress bars per difficulty, JSON export/import.
 - **Command Builder** — describe your target → auto-generated, categorized shell commands for nmap, gobuster, ffuf, sqlmap, steghide, zsteg, volatility, hashcat, pwntools and more. Platform presets (HTB, THM, Pico).
@@ -80,13 +83,16 @@ ctf-master/
     ├── test-dashboard.js          # dashboard UI escaping/rendering safety tests
     ├── test-server.js             # end-to-end server security tests
     ├── test-extension-runtime.js  # extension dependency regression tests
-    └── test-extension-shared-sync.js  # byte-for-byte sync verification
+    ├── test-extension-shared-sync.js  # byte-for-byte sync verification
+    ├── test-solver.js             # recursive auto-solver tests
+    ├── test-challenge-solver.js   # challenge solver tests
+    └── test-question-solver.js   # question solver tests
 ```
 
 Run the full suite with `tools\run-tests.bat` (no npm install needed — zero dependencies):
 
 ```
-93 core  +  30 store  +  13 dashboard-UI  +  27 server-security  +  20 extension-shared-sync  +  44 extension-runtime  =  227 tests
+93 core  +  30 store  +  13 dashboard-UI  +  27 server-security  +  28 extension-shared-sync  +  44 extension-runtime  +  53 auto-solver  +  63 challenge-solver  +  53 question-solver  =  404 checks
 ```
 
 Sync extension shared files manually (explicit maintenance command):

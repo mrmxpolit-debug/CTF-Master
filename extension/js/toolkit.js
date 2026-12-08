@@ -14,7 +14,7 @@ function initToolkit(root, opts) {
 
   var tabsEl = root.querySelector('#tkTabs');
   var bodyEl = root.querySelector('#tkBody');
-  var TABS = ['Auto', 'Codec', 'Ciphers', 'Hash / JWT', 'XOR', 'Payloads'];
+  var TABS = ['Auto', 'Codec', 'Ciphers', 'Hash / JWT', 'XOR', 'Payloads', 'Solver', 'Question Solver', 'Challenge'];
 
   function renderTabs() {
     tabsEl.innerHTML = '';
@@ -88,7 +88,65 @@ function initToolkit(root, opts) {
     var wrap = el('div');
     if (!text.trim()) { wrap.appendChild(el('p', 'muted', 'Paste data above or right-click selected text → "Analyze in CTF Master".')); return wrap; }
 
-    // flags
+    // Run recursive solver for deep analysis
+    var S = window.CTFSolver;
+    if (S && text.trim().length > 0) {
+      chrome.storage.local.get('ctfm_patterns', function (r) {
+        var patterns = r.ctfm_patterns;
+        var customPatterns = patterns && patterns.length ? patterns.map(function (p) {
+          try { return new RegExp(p, 'gi'); } catch (e) { return null; }
+        }).filter(Boolean) : null;
+
+        var solverResult = S.solve(text, { customPatterns: customPatterns });
+
+        // Solving chain
+        if (solverResult.chain && solverResult.chain.length > 0) {
+          var chainCard = el('div', 'card');
+          chainCard.appendChild(el('h3', '', 'SOLVING CHAIN'));
+          chainCard.appendChild(pre(solverResult.chain.join(' → ')));
+          wrap.appendChild(chainCard);
+        }
+
+        // Best answer
+        var ansCard = el('div', 'card');
+        ansCard.appendChild(el('h3', '', 'BEST ANSWER'));
+        if (solverResult.bestAnswer) {
+          var ansPre = pre(solverResult.bestAnswer);
+          ansPre.style.maxHeight = '200px';
+          ansCard.appendChild(ansPre);
+        } else {
+          ansCard.appendChild(el('p', 'muted', 'No clear answer found'));
+        }
+        wrap.appendChild(ansCard);
+
+        // Answer type & confidence
+        var metaCard = el('div', 'card');
+        metaCard.appendChild(el('h3', '', 'ANSWER TYPE'));
+        metaCard.appendChild(pre(solverResult.candidates[0] ? solverResult.candidates[0].type : 'UNKNOWN'));
+        wrap.appendChild(metaCard);
+
+        var confCard = el('div', 'card');
+        confCard.appendChild(el('h3', '', 'CONFIDENCE'));
+        confCard.appendChild(pre((solverResult.bestConfidenceLabel || 'CANDIDATE') + ' (' + Math.round(solverResult.bestConfidence * 100) + '%)'));
+        wrap.appendChild(confCard);
+
+        // If we found a flag, show it prominently
+        if (solverResult.bestFlag) {
+          var flagCard = el('div', 'card hot');
+          flagCard.appendChild(el('h3', '', 'FLAG FOUND'));
+          flagCard.appendChild(pre(solverResult.bestFlag));
+          var copyF = el('button', 'btn primary', 'Copy Flag');
+          copyF.onclick = function () {
+            navigator.clipboard.writeText(solverResult.bestFlag);
+            flash(copyF, 'Copied!');
+          };
+          flagCard.appendChild(copyF);
+          wrap.appendChild(flagCard);
+        }
+      });
+    }
+
+    // flags (original)
     var flagWrap = el('div');
     getCustomPatterns(function (patterns) {
       var flags = C.flagScan(text, patterns && patterns.length ? patterns.concat(C.DEFAULT_FLAG_PATTERNS) : null);
@@ -501,6 +559,886 @@ function initToolkit(root, opts) {
     return w;
   }
 
+  /* ---------- SOLVER tab ---------- */
+  function solverTab() {
+    var S = window.CTFSolver;
+    if (!S) {
+      var err = el('div', 'card');
+      err.appendChild(el('h3', '', 'Solver unavailable'));
+      err.appendChild(el('p', 'bad', 'CTFSolver not loaded. Check console.'));
+      return err;
+    }
+
+    var w = el('div');
+    var inp = ta('solverIn', 'Paste challenge text, encoded data, or ciphertext...', state.text);
+    inp.style.height = '100px';
+    w.appendChild(inp);
+
+    var actions = el('div', 'btnrow');
+    var solveBtn = el('button', 'btn primary', 'Solve');
+    var usePageBtn = el('button', 'btn', 'Use Current Page Text');
+    var useSelectionBtn = el('button', 'btn', 'Use Selected Text');
+    actions.appendChild(solveBtn);
+    actions.appendChild(usePageBtn);
+    actions.appendChild(useSelectionBtn);
+    w.appendChild(actions);
+
+    var outWrap = el('div');
+    w.appendChild(outWrap);
+
+    function renderResult(result) {
+      outWrap.innerHTML = '';
+      if (!result) {
+        outWrap.appendChild(el('p', 'muted', 'No result.'));
+        return;
+      }
+
+      // Detected type
+      var detCard = el('div', 'card');
+      detCard.appendChild(el('h3', '', 'DETECTED'));
+      var firstCand = result.candidates[0];
+      if (firstCand && firstCand.transform !== 'input') {
+        detCard.appendChild(pre(firstCand.transform));
+      } else {
+        detCard.appendChild(el('p', 'muted', 'No encoding detected'));
+      }
+      outWrap.appendChild(detCard);
+
+      // Solving chain
+      if (result.chain && result.chain.length > 0) {
+        var chainCard = el('div', 'card');
+        chainCard.appendChild(el('h3', '', 'SOLVING CHAIN'));
+        chainCard.appendChild(pre(result.chain.join(' → ')));
+        outWrap.appendChild(chainCard);
+      }
+
+      // Answer
+      var ansCard = el('div', 'card');
+      ansCard.appendChild(el('h3', '', 'ANSWER'));
+      if (result.bestAnswer) {
+        var ansPre = pre(result.bestAnswer);
+        ansPre.style.maxHeight = '200px';
+        ansCard.appendChild(ansPre);
+      } else {
+        ansCard.appendChild(el('p', 'muted', 'No answer found'));
+      }
+      outWrap.appendChild(ansCard);
+
+      // Confidence
+      var confCard = el('div', 'card');
+      confCard.appendChild(el('h3', '', 'CONFIDENCE'));
+      confCard.appendChild(pre(result.bestConfidenceLabel + ' (' + Math.round(result.bestConfidence * 100) + '%)'));
+      outWrap.appendChild(confCard);
+
+      // Buttons
+      var btnRow = el('div', 'btnrow');
+      if (result.bestAnswer) {
+        var copyAns = el('button', 'btn', 'Copy Answer');
+        copyAns.onclick = function () {
+          navigator.clipboard.writeText(result.bestAnswer);
+          flash(copyAns, 'Copied!');
+        };
+        btnRow.appendChild(copyAns);
+      }
+      if (result.bestFlag) {
+        var copyFlag = el('button', 'btn primary', 'Copy Flag');
+        copyFlag.onclick = function () {
+          navigator.clipboard.writeText(result.bestFlag);
+          flash(copyFlag, 'Copied!');
+        };
+        btnRow.appendChild(copyFlag);
+      }
+      var retryBtn = el('button', 'btn', 'Retry');
+      retryBtn.onclick = function () {
+        inp.value = '';
+        state.text = '';
+        outWrap.innerHTML = '';
+      };
+      btnRow.appendChild(retryBtn);
+      outWrap.appendChild(btnRow);
+
+      // Show top candidates
+      if (result.candidates.length > 1) {
+        var candCard = el('div', 'card');
+        candCard.appendChild(el('h3', '', 'Top Candidates'));
+        var ul = el('ul');
+        for (var i = 1; i < Math.min(result.candidates.length, 8); i++) {
+          var c = result.candidates[i];
+          var li = el('li', '', '<code class="breakall"></code> <span class="muted"></span>');
+          li.querySelector('code').textContent = c.text.slice(0, 200);
+          li.querySelector('.muted').textContent = '[' + c.confidenceLabel + '] ' + (c.chain.join(' → ') || 'input');
+          ul.appendChild(li);
+        }
+        candCard.appendChild(ul);
+        outWrap.appendChild(candCard);
+      }
+    }
+
+    function doSolve(text) {
+      if (!text || !text.trim()) {
+        outWrap.innerHTML = '';
+        outWrap.appendChild(el('p', 'bad', 'Enter input first.'));
+        return;
+      }
+      solveBtn.disabled = true;
+      solveBtn.textContent = 'Solving...';
+      outWrap.innerHTML = '';
+      outWrap.appendChild(el('p', 'muted', 'Analyzing...'));
+
+      // Get custom flag patterns
+      chrome.storage.local.get('ctfm_patterns', function (r) {
+        var patterns = r.ctfm_patterns;
+        var customPatterns = patterns && patterns.length ? patterns.map(function (p) {
+          try { return new RegExp(p, 'gi'); } catch (e) { return null; }
+        }).filter(Boolean) : null;
+
+        // Run solver
+        setTimeout(function () {
+          var result = S.solve(text, { customPatterns: customPatterns });
+          solveBtn.disabled = false;
+          solveBtn.textContent = 'Solve';
+          renderResult(result);
+        }, 0);
+      });
+    }
+
+    solveBtn.onclick = function () {
+      state.text = inp.value;
+      doSolve(inp.value);
+    };
+
+    usePageBtn.onclick = function () {
+      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+        if (!tabs[0]) return;
+        chrome.scripting.executeScript(
+          { target: { tabId: tabs[0].id }, func: function () { return document.body ? document.body.innerText.slice(0, 300000) : ''; } },
+          function (results) {
+            var text = (results && results[0] && results[0].result) || '';
+            inp.value = text;
+            state.text = text;
+            doSolve(text);
+          });
+      });
+    };
+
+    useSelectionBtn.onclick = function () {
+      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+        if (!tabs[0]) return;
+        chrome.scripting.executeScript(
+          { target: { tabId: tabs[0].id }, func: function () { return window.getSelection().toString(); } },
+          function (results) {
+            var text = (results && results[0] && results[0].result) || '';
+            if (text) {
+              inp.value = text;
+              state.text = text;
+              doSolve(text);
+            } else {
+              outWrap.innerHTML = '';
+              outWrap.appendChild(el('p', 'bad', 'No text selected.'));
+            }
+          });
+      });
+    };
+
+    inp.oninput = function () { state.text = inp.value; };
+
+    return w;
+  }
+
+  /* ---------- QUESTION SOLVER tab ---------- */
+  function questionSolverTab() {
+    var S = window.CTFChallengeSolver || window.CTFSolver;
+    if (!S) {
+      var err = el('div', 'card');
+      err.appendChild(el('h3', '', 'Question Solver unavailable'));
+      err.appendChild(el('p', 'bad', 'Solver not loaded. Check console.'));
+      return err;
+    }
+
+    var w = el('div');
+    var qState = {};
+
+    // Category dropdown
+    var catSel = el('select');
+    var categories = [
+      'Auto Detect', 'Web', 'Crypto', 'Forensics', 'Steganography',
+      'OSINT', 'Reverse Engineering', 'Pwn', 'Network', 'Hash / Password', 'Misc'
+    ];
+    categories.forEach(function (c) {
+      var o = document.createElement('option');
+      o.value = c; o.textContent = c;
+      catSel.appendChild(o);
+    });
+
+    // Question textarea
+    var questionTa = ta('qsQuestion', 'Enter the exact CTF question (e.g., "What port is SSH running on?")', '');
+    questionTa.style.height = '60px';
+
+    // Evidence/Details textarea
+    var evidenceTa = ta('qsEvidence', 'Relevant details, evidence, or output from the challenge...', '');
+    evidenceTa.style.height = '80px';
+
+    // Hint textarea
+    var hintTa = ta('qsHint', 'Optional hint from the challenge...', '');
+    hintTa.style.height = '40px';
+
+    // Expected answer type
+    var ansTypeSel = el('select');
+    var ansTypes = [
+      'Auto Detect', 'Flag', 'Text', 'Number', 'Port',
+      'IP Address', 'Domain', 'URL', 'Username', 'Password',
+      'Filename', 'Hash', 'Email'
+    ];
+    ansTypes.forEach(function (t) {
+      var o = document.createElement('option');
+      o.value = t; o.textContent = t;
+      ansTypeSel.appendChild(o);
+    });
+
+    // Artifact/Output textarea
+    var artifactTa = ta('qsArtifact', 'Optional: encoded data, ciphertext, or artifact text...', '');
+    artifactTa.style.height = '80px';
+
+    // Build form
+    var grid = el('div', 'grid2');
+    grid.appendChild(inputRow('Category', catSel));
+    grid.appendChild(inputRow('Expected Answer Type', ansTypeSel));
+    w.appendChild(grid);
+    w.appendChild(inputRow('Question', questionTa));
+    w.appendChild(inputRow('Relevant Details / Evidence', evidenceTa));
+    w.appendChild(inputRow('Hint', hintTa));
+    w.appendChild(inputRow('Artifact / Encoded Data', artifactTa));
+
+    // Buttons
+    var actions = el('div', 'btnrow');
+    var solveBtn = el('button', 'btn primary', 'Solve Question');
+    var usePageBtn = el('button', 'btn', 'Use Current Page');
+    var useSelBtn = el('button', 'btn', 'Use Selected Text');
+    var clearBtn = el('button', 'btn', 'Clear');
+    actions.appendChild(solveBtn);
+    actions.appendChild(usePageBtn);
+    actions.appendChild(useSelBtn);
+    actions.appendChild(clearBtn);
+    w.appendChild(actions);
+
+    // Output
+    var outWrap = el('div');
+    w.appendChild(outWrap);
+
+    function renderResult(result) {
+      outWrap.innerHTML = '';
+      if (!result) {
+        outWrap.appendChild(el('p', 'muted', 'No result.'));
+        return;
+      }
+
+      // Question
+      if (result.question) {
+        var qCard = el('div', 'card');
+        qCard.appendChild(el('h3', '', 'QUESTION'));
+        qCard.appendChild(pre(result.question));
+        outWrap.appendChild(qCard);
+      }
+
+      // Category
+      var catCard = el('div', 'card');
+      catCard.appendChild(el('h3', '', 'CATEGORY'));
+      catCard.appendChild(pre(result.category || 'Auto Detect'));
+      outWrap.appendChild(catCard);
+
+      // Requested answer type
+      if (result.requestedAnswerType) {
+        var atCard = el('div', 'card');
+        atCard.appendChild(el('h3', '', 'REQUESTED ANSWER TYPE'));
+        atCard.appendChild(pre(result.requestedAnswerType));
+        outWrap.appendChild(atCard);
+      }
+
+      // Best answer
+      var ansCard = el('div', 'card');
+      ansCard.appendChild(el('h3', '', 'BEST ANSWER'));
+      if (result.bestAnswer) {
+        var ansPre = pre(result.bestAnswer);
+        ansPre.style.maxHeight = '200px';
+        ansCard.appendChild(ansPre);
+      } else {
+        ansCard.appendChild(el('p', 'muted', 'No reliable answer found.'));
+        ansCard.appendChild(el('p', 'hint', 'Try adjusting inputs or check alternative answers below.'));
+      }
+      outWrap.appendChild(ansCard);
+
+      // Answer type
+      if (result.answerType) {
+        var typeCard = el('div', 'card');
+        typeCard.appendChild(el('h3', '', 'ANSWER TYPE'));
+        typeCard.appendChild(pre(result.answerType));
+        outWrap.appendChild(typeCard);
+      }
+
+      // Confidence
+      var confCard = el('div', 'card');
+      confCard.appendChild(el('h3', '', 'CONFIDENCE'));
+      confCard.appendChild(pre((result.confidenceLabel || 'CANDIDATE') + ' (' + Math.round((result.confidence || 0) * 100) + '%)'));
+      outWrap.appendChild(confCard);
+
+      // Evidence
+      if (result.evidence) {
+        var evCard = el('div', 'card');
+        evCard.appendChild(el('h3', '', 'EVIDENCE'));
+        evCard.appendChild(pre(result.evidence));
+        outWrap.appendChild(evCard);
+      }
+
+      // Solving chain
+      if (result.chain && result.chain.length) {
+        var chainCard = el('div', 'card');
+        chainCard.appendChild(el('h3', '', 'SOLVING CHAIN'));
+        chainCard.appendChild(pre(result.chain.join(' \u2192 ')));
+        outWrap.appendChild(chainCard);
+      }
+
+      // Buttons
+      var btnRow = el('div', 'btnrow');
+      if (result.bestAnswer) {
+        var copyAns = el('button', 'btn', 'Copy Answer');
+        copyAns.onclick = function () {
+          navigator.clipboard.writeText(result.bestAnswer);
+          flash(copyAns, 'Copied!');
+        };
+        btnRow.appendChild(copyAns);
+      }
+      if (result.bestFlag) {
+        var copyFlag = el('button', 'btn primary', 'Copy Flag');
+        copyFlag.onclick = function () {
+          navigator.clipboard.writeText(result.bestFlag);
+          flash(copyFlag, 'Copied!');
+        };
+        btnRow.appendChild(copyFlag);
+      }
+      var showFull = el('button', 'btn', 'Show Analysis');
+      showFull.onclick = function () {
+        alert(JSON.stringify(result, null, 2));
+      };
+      btnRow.appendChild(showFull);
+      outWrap.appendChild(btnRow);
+
+      // Alternative answers
+      if (result.alternatives && result.alternatives.length) {
+        var altCard = el('div', 'card');
+        altCard.appendChild(el('h3', '', 'ALTERNATIVE ANSWERS'));
+        var ul = el('ul');
+        result.alternatives.forEach(function (c, i) {
+          var li = el('li', '', '<code class="breakall"></code> <span class="muted"></span>');
+          li.querySelector('code').textContent = c.value;
+          li.querySelector('.muted').textContent = '[' + c.confidenceLabel + '] ' + c.type + ' \u2014 ' + (c.evidence || '');
+          ul.appendChild(li);
+        });
+        altCard.appendChild(ul);
+        outWrap.appendChild(altCard);
+      }
+    }
+
+    function doSolve() {
+      var artifact = artifactTa.value.trim();
+
+      if (!questionTa.value.trim() && !evidenceTa.value.trim() && !artifact) {
+        outWrap.innerHTML = '';
+        outWrap.appendChild(el('p', 'bad', 'Provide at least a question or evidence.'));
+        return;
+      }
+
+      solveBtn.disabled = true;
+      solveBtn.textContent = 'Solving...';
+      outWrap.innerHTML = '';
+      outWrap.appendChild(el('p', 'muted', 'Analyzing question...'));
+
+      var input = {
+        category: catSel.value,
+        question: questionTa.value.trim(),
+        description: evidenceTa.value.trim(),
+        requiredAnswerType: ansTypeSel.value,
+        hints: hintTa.value.trim(),
+        target: '',
+        artifact: artifact,
+        file: null
+      };
+
+      chrome.storage.local.get('ctfm_patterns', function (r) {
+        var patterns = r.ctfm_patterns;
+        var customPatterns = patterns && patterns.length ? patterns.map(function (p) {
+          try { return new RegExp(p, 'gi'); } catch (e) { return null; }
+        }).filter(Boolean) : null;
+
+        input.customPatterns = customPatterns;
+
+        setTimeout(function () {
+          var result = S.solveChallenge ? S.solveChallenge(input) : S.solve(artifact, { customPatterns: customPatterns });
+          solveBtn.disabled = false;
+          solveBtn.textContent = 'Solve Question';
+          renderResult(result);
+        }, 0);
+      });
+    }
+
+    function capturePage(useSelection) {
+      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+        if (!tabs[0]) return;
+        var func = useSelection
+          ? function () { return window.getSelection().toString(); }
+          : function () {
+              var selectors = [
+                '.challenge', '.challenge-content', '.problem', '.description',
+                '[class*="challenge"]', '[class*="problem"]', 'main', 'article'
+              ];
+              for (var i = 0; i < selectors.length; i++) {
+                var el = document.querySelector(selectors[i]);
+                if (el && el.innerText.length > 50) return el.innerText.slice(0, 300000);
+              }
+              return document.body ? document.body.innerText.slice(0, 300000) : '';
+            };
+        chrome.scripting.executeScript(
+          { target: { tabId: tabs[0].id }, func: func },
+          function (results) {
+            var text = (results && results[0] && results[0].result) || '';
+            if (text) {
+              var lines = text.split('\n').map(function(l){return l.trim();}).filter(Boolean);
+              var question = lines.find(function(l) { return /\?$/.test(l) || /^(what|how|find|where|who)/i.test(l); }) || '';
+              var category = 'Auto Detect';
+              var answerType = 'Auto Detect';
+
+              if (text.toLowerCase().indexOf('crypto') >= 0) category = 'Crypto';
+              else if (text.toLowerCase().indexOf('forensic') >= 0) category = 'Forensics';
+              else if (text.toLowerCase().indexOf('stegan') >= 0) category = 'Steganography';
+              else if (text.toLowerCase().indexOf('web') >= 0) category = 'Web';
+              else if (text.toLowerCase().indexOf('pwn') >= 0) category = 'Pwn';
+              else if (text.toLowerCase().indexOf('reverse') >= 0) category = 'Reverse Engineering';
+
+              if (/port/i.test(text)) answerType = 'Port';
+              else if (/ip/i.test(text)) answerType = 'IP Address';
+              else if (/flag/i.test(text)) answerType = 'Flag';
+              else if (/username/i.test(text)) answerType = 'Username';
+              else if (/password/i.test(text)) answerType = 'Password';
+              else if (/domain/i.test(text)) answerType = 'Domain';
+              else if (/filename|file/i.test(text)) answerType = 'Filename';
+              else if (/hash/i.test(text)) answerType = 'Hash';
+
+              catSel.value = category;
+              if (question) questionTa.value = question;
+              if (!evidenceTa.value.trim()) evidenceTa.value = text.slice(0, 2000);
+              ansTypeSel.value = answerType;
+
+              var artifacts = text.match(/(?:[A-Za-z0-9+\/]{20,}={0,2}|[0-9a-f]{32,}|flag\{[^}]+\}|[A-Z2-7]{8,}=*)/gi);
+              if (artifacts) {
+                artifactTa.value = artifacts.slice(0, 10).join('\n');
+              }
+
+              qState.text = text;
+              doSolve();
+            } else {
+              outWrap.innerHTML = '';
+              outWrap.appendChild(el('p', 'bad', 'No text captured from page.'));
+            }
+          });
+      });
+    }
+
+    solveBtn.onclick = doSolve;
+
+    usePageBtn.onclick = function () { capturePage(false); };
+    useSelBtn.onclick = function () { capturePage(true); };
+
+    clearBtn.onclick = function () {
+      [questionTa, evidenceTa, hintTa, artifactTa].forEach(function(el){ el.value = ''; });
+      catSel.value = 'Auto Detect';
+      ansTypeSel.value = 'Auto Detect';
+      outWrap.innerHTML = '';
+    };
+
+    return w;
+  }
+
+  /* ---------- CHALLENGE tab ---------- */
+  function challengeTab() {
+    var S = window.CTFChallengeSolver || window.CTFSolver;
+    if (!S) {
+      var err = el('div', 'card');
+      err.appendChild(el('h3', '', 'Challenge Solver unavailable'));
+      err.appendChild(el('p', 'bad', 'Solver not loaded. Check console.'));
+      return err;
+    }
+
+    var w = el('div');
+    var state = {};
+
+    // Category dropdown
+    var catSel = el('select');
+    var categories = [
+      'Auto Detect', 'Web', 'Crypto', 'Forensics', 'Steganography',
+      'OSINT', 'Reverse Engineering', 'Pwn', 'Hash / Password',
+      'Network', 'Misc'
+    ];
+    categories.forEach(function (c) {
+      var o = document.createElement('option');
+      o.value = c; o.textContent = c;
+      catSel.appendChild(o);
+    });
+
+    // Question textarea
+    var questionTa = ta('chalQuestion', 'What is the challenge asking? (e.g., "What is the flag?", "What port is SSH running on?")', '');
+    questionTa.style.height = '60px';
+
+    // Description textarea
+    var descTa = ta('chalDesc', 'Full challenge description, context, and visible output...', '');
+    descTa.style.height = '80px';
+
+    // Required answer type
+    var ansTypeSel = el('select');
+    var ansTypes = [
+      'Auto Detect', 'Flag', 'Text', 'Number', 'Port',
+      'IP Address', 'Domain', 'URL', 'Username', 'Password',
+      'Filename', 'Hash'
+    ];
+    ansTypes.forEach(function (t) {
+      var o = document.createElement('option');
+      o.value = t; o.textContent = t;
+      ansTypeSel.appendChild(o);
+    });
+
+    // Hints textarea
+    var hintsTa = ta('chalHints', 'Hints from the challenge...', '');
+    hintsTa.style.height = '50px';
+
+    // Target URL
+    var targetIn = el('input'); targetIn.type = 'text'; targetIn.id = 'chalTarget';
+    targetIn.placeholder = 'Target URL or IP (optional)';
+
+    // Artifact textarea
+    var artifactTa = ta('chalArtifact', 'Encoded data, ciphertext, artifact text...', '');
+    artifactTa.style.height = '80px';
+
+    // File input
+    var fileIn = el('input'); fileIn.type = 'file'; fileIn.id = 'chalFile';
+    fileIn.accept = '.txt,.png,.jpg,.jpeg,.gif,.bmp,.pcap,.pcapng,.zip,.tar,.gz,.pdf,.exe,.dll,.bin';
+
+    // Build form
+    var grid = el('div', 'grid2');
+    grid.appendChild(inputRow('Category', catSel));
+    grid.appendChild(inputRow('Required Answer Type', ansTypeSel));
+    w.appendChild(grid);
+    w.appendChild(inputRow('Question', questionTa));
+    w.appendChild(inputRow('Challenge Description', descTa));
+    w.appendChild(inputRow('Hints', hintsTa));
+    w.appendChild(inputRow('Target / URL', targetIn));
+    w.appendChild(inputRow('Artifact / Encoded Data', artifactTa));
+    w.appendChild(inputRow('File (optional)', fileIn));
+
+    // Buttons
+    var actions = el('div', 'btnrow');
+    var analyzeBtn = el('button', 'btn primary', 'Analyze Challenge');
+    var usePageBtn = el('button', 'btn', 'Use Current Page');
+    var useSelBtn = el('button', 'btn', 'Use Selected Text');
+    var clearBtn = el('button', 'btn', 'Clear');
+    actions.appendChild(analyzeBtn);
+    actions.appendChild(usePageBtn);
+    actions.appendChild(useSelBtn);
+    actions.appendChild(clearBtn);
+    w.appendChild(actions);
+
+    // Output
+    var outWrap = el('div');
+    w.appendChild(outWrap);
+
+    function renderResult(result) {
+      outWrap.innerHTML = '';
+      if (!result) {
+        outWrap.appendChild(el('p', 'muted', 'No result.'));
+        return;
+      }
+
+      // Category
+      var catCard = el('div', 'card');
+      catCard.appendChild(el('h3', '', 'CATEGORY'));
+      catCard.appendChild(pre(result.category || 'Auto Detect'));
+      outWrap.appendChild(catCard);
+
+      // Question
+      if (result.question) {
+        var qCard = el('div', 'card');
+        qCard.appendChild(el('h3', '', 'QUESTION'));
+        qCard.appendChild(pre(result.question));
+        outWrap.appendChild(qCard);
+      }
+
+      // Required answer type
+      if (result.requiredAnswerType) {
+        var atCard = el('div', 'card');
+        atCard.appendChild(el('h3', '', 'REQUIRED ANSWER'));
+        atCard.appendChild(pre(result.requiredAnswerType));
+        outWrap.appendChild(atCard);
+      }
+
+      // Detected artifacts
+      if (result.detectedArtifacts && result.detectedArtifacts.length) {
+        var artCard = el('div', 'card');
+        artCard.appendChild(el('h3', '', 'DETECTED ARTIFACTS'));
+        artCard.appendChild(pre(result.detectedArtifacts.join(', ')));
+        outWrap.appendChild(artCard);
+      }
+
+      // Solving chain
+      if (result.chain && result.chain.length) {
+        var chainCard = el('div', 'card');
+        chainCard.appendChild(el('h3', '', 'SOLVING CHAIN'));
+        chainCard.appendChild(pre(result.chain.join(' → ')));
+        outWrap.appendChild(chainCard);
+      }
+
+      // Best answer
+      var ansCard = el('div', 'card');
+      ansCard.appendChild(el('h3', '', 'BEST ANSWER'));
+      if (result.bestAnswer) {
+        var ansPre = pre(result.bestAnswer);
+        ansPre.style.maxHeight = '200px';
+        ansCard.appendChild(ansPre);
+      } else {
+        ansCard.appendChild(el('p', 'muted', 'NO RELIABLE ANSWER FOUND'));
+        ansCard.appendChild(el('p', 'hint', 'Try adjusting inputs or check alternative candidates below.'));
+      }
+      outWrap.appendChild(ansCard);
+
+      // Answer type
+      if (result.answerType) {
+        var typeCard = el('div', 'card');
+        typeCard.appendChild(el('h3', '', 'ANSWER TYPE'));
+        typeCard.appendChild(pre(result.answerType));
+        outWrap.appendChild(typeCard);
+      }
+
+      // Confidence
+      var confCard = el('div', 'card');
+      confCard.appendChild(el('h3', '', 'CONFIDENCE'));
+      confCard.appendChild(pre((result.confidenceLabel || 'CANDIDATE') + ' (' + Math.round((result.confidence || 0) * 100) + '%)'));
+      outWrap.appendChild(confCard);
+
+      // Evidence
+      if (result.evidence) {
+        var evCard = el('div', 'card');
+        evCard.appendChild(el('h3', '', 'EVIDENCE'));
+        evCard.appendChild(pre(result.evidence));
+        outWrap.appendChild(evCard);
+      }
+
+      // Buttons
+      var btnRow = el('div', 'btnrow');
+      if (result.bestAnswer) {
+        var copyAns = el('button', 'btn', 'Copy Answer');
+        copyAns.onclick = function () {
+          navigator.clipboard.writeText(result.bestAnswer);
+          flash(copyAns, 'Copied!');
+        };
+        btnRow.appendChild(copyAns);
+      }
+      if (result.bestFlag) {
+        var copyFlag = el('button', 'btn primary', 'Copy Flag');
+        copyFlag.onclick = function () {
+          navigator.clipboard.writeText(result.bestFlag);
+          flash(copyFlag, 'Copied!');
+        };
+        btnRow.appendChild(copyFlag);
+      }
+      var showFull = el('button', 'btn', 'Show Full Analysis');
+      showFull.onclick = function () {
+        alert(JSON.stringify(result, null, 2));
+      };
+      btnRow.appendChild(showFull);
+      outWrap.appendChild(btnRow);
+
+      // Alternative candidates
+      if (result.alternatives && result.alternatives.length) {
+        var altCard = el('div', 'card');
+        altCard.appendChild(el('h3', '', 'ALTERNATIVE CANDIDATES'));
+        var ul = el('ul');
+        result.alternatives.forEach(function (c, i) {
+          var li = el('li', '', '<code class="breakall"></code> <span class="muted"></span>');
+          li.querySelector('code').textContent = c.value;
+          li.querySelector('.muted').textContent = '[' + c.confidenceLabel + '] ' + c.type + ' — ' + (c.evidence || '');
+          ul.appendChild(li);
+        });
+        altCard.appendChild(ul);
+        outWrap.appendChild(altCard);
+      }
+    }
+
+    function doAnalyze() {
+      var artifact = artifactTa.value.trim();
+      var file = fileIn.files[0];
+
+      if (!artifact && !file && !questionTa.value.trim() && !descTa.value.trim()) {
+        outWrap.innerHTML = '';
+        outWrap.appendChild(el('p', 'bad', 'Provide at least an artifact, question, or description.'));
+        return;
+      }
+
+      analyzeBtn.disabled = true;
+      analyzeBtn.textContent = 'Analyzing...';
+      outWrap.innerHTML = '';
+      outWrap.appendChild(el('p', 'muted', 'Analyzing challenge...'));
+
+      var input = {
+        category: catSel.value,
+        question: questionTa.value.trim(),
+        description: descTa.value.trim(),
+        requiredAnswerType: ansTypeSel.value,
+        hints: hintsTa.value.trim(),
+        target: targetIn.value.trim(),
+        artifact: artifact,
+        file: file
+      };
+
+      var process = function (finalArtifact) {
+        if (finalArtifact) input.artifact = finalArtifact;
+
+        chrome.storage.local.get('ctfm_patterns', function (r) {
+          var patterns = r.ctfm_patterns;
+          var customPatterns = patterns && patterns.length ? patterns.map(function (p) {
+            try { return new RegExp(p, 'gi'); } catch (e) { return null; }
+          }).filter(Boolean) : null;
+
+          input.customPatterns = customPatterns;
+
+          setTimeout(function () {
+            var result = S.solveChallenge ? S.solveChallenge(input) : S.solve(input.artifact, { customPatterns: customPatterns });
+            analyzeBtn.disabled = false;
+            analyzeBtn.textContent = 'Analyze Challenge';
+            renderResult(result);
+          }, 0);
+        });
+      };
+
+      if (file) {
+        var reader = new FileReader();
+        reader.onload = function (e) {
+          var bytes = new Uint8Array(e.target.result);
+          // Use CTFCore to extract strings and identify file type
+          var M = window.CTFMagic;
+          var C = window.CTFCore;
+          var findings = [];
+
+          if (M) {
+            var magic = M.identifyBytes(bytes);
+            if (magic.length) findings.push('File type: ' + magic.map(function(m){return m.name;}).join(', '));
+            var strings = M.extractStrings(bytes, 4);
+            if (strings.length) {
+              var suspicious = strings.filter(function(s) {
+                return /flag\{|CTF\{|picoCTF\{|HTB\{|THM\{|[A-Za-z0-9+/]{20,}|[0-9a-f]{32,}/i.test(s);
+              });
+              if (suspicious.length) findings.push('Suspicious strings: ' + suspicious.slice(0, 10).join('; '));
+            }
+            var embedded = M.scanEmbedded(bytes);
+            if (embedded.length) findings.push('Embedded: ' + embedded.map(function(e){return e.type + '@' + e.offset;}).join(', '));
+          }
+
+          if (findings.length) {
+            input.artifact = (input.artifact ? input.artifact + '\n\n' : '') + 'FILE ANALYSIS:\n' + findings.join('\n');
+          }
+
+          // Also try to use file content as artifact if it's text-like
+          if (bytes.length < 10000) {
+            var text = C.bytesToUtf8(bytes);
+            if (text && /^[\x09\x0A\x0D\x20-\x7E]+$/.test(text)) {
+              input.artifact = (input.artifact ? input.artifact + '\n\n' : '') + 'FILE CONTENT:\n' + text;
+            }
+          }
+
+          process();
+        };
+        reader.readAsArrayBuffer(file);
+      } else {
+        process();
+      }
+    }
+
+    function capturePage(useSelection) {
+      chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
+        if (!tabs[0]) return;
+        var func = useSelection
+          ? function () { return window.getSelection().toString(); }
+          : function () {
+              // Try to find challenge container
+              var selectors = [
+                '.challenge', '.challenge-content', '.problem', '.description',
+                '[class*="challenge"]', '[class*="problem"]', 'main', 'article'
+              ];
+              for (var i = 0; i < selectors.length; i++) {
+                var el = document.querySelector(selectors[i]);
+                if (el && el.innerText.length > 50) return el.innerText.slice(0, 300000);
+              }
+              return document.body ? document.body.innerText.slice(0, 300000) : '';
+            };
+        chrome.scripting.executeScript(
+          { target: { tabId: tabs[0].id }, func: func },
+          function (results) {
+            var text = (results && results[0] && results[0].result) || '';
+            if (text) {
+              // Try to parse question from page
+              var lines = text.split('\n').map(function(l){return l.trim();}).filter(Boolean);
+              var question = lines.find(function(l) { return /\?$/.test(l) || /^(what|how|find|where|who)/i.test(l); }) || '';
+              var category = 'Auto Detect';
+              var answerType = 'Auto Detect';
+
+              if (text.toLowerCase().indexOf('crypto') >= 0) category = 'Crypto';
+              else if (text.toLowerCase().indexOf('forensic') >= 0) category = 'Forensics';
+              else if (text.toLowerCase().indexOf('stegan') >= 0) category = 'Steganography';
+              else if (text.toLowerCase().indexOf('web') >= 0) category = 'Web';
+              else if (text.toLowerCase().indexOf('pwn') >= 0) category = 'Pwn';
+              else if (text.toLowerCase().indexOf('reverse') >= 0) category = 'Reverse Engineering';
+
+              if (/port/i.test(text)) answerType = 'Port';
+              else if (/ip/i.test(text)) answerType = 'IP Address';
+              else if (/flag/i.test(text)) answerType = 'Flag';
+              else if (/username/i.test(text)) answerType = 'Username';
+              else if (/password/i.test(text)) answerType = 'Password';
+              else if (/domain/i.test(text)) answerType = 'Domain';
+              else if (/filename|file/i.test(text)) answerType = 'Filename';
+              else if (/hash/i.test(text)) answerType = 'Hash';
+
+              catSel.value = category;
+              if (question) questionTa.value = question;
+              if (!descTa.value.trim()) descTa.value = text.slice(0, 2000);
+              ansTypeSel.value = answerType;
+
+              // Extract artifacts from page
+              var artifacts = text.match(/(?:[A-Za-z0-9+/]{20,}={0,2}|[0-9a-f]{32,}|flag\{[^}]+\}|[A-Z2-7]{8,}=*)/gi);
+              if (artifacts) {
+                artifactTa.value = artifacts.slice(0, 10).join('\n');
+              }
+
+              state.text = text;
+              doAnalyze();
+            } else {
+              outWrap.innerHTML = '';
+              outWrap.appendChild(el('p', 'bad', 'No text captured from page.'));
+            }
+          });
+      });
+    }
+
+    analyzeBtn.onclick = doAnalyze;
+
+    usePageBtn.onclick = function () { capturePage(false); };
+    useSelBtn.onclick = function () { capturePage(true); };
+
+    clearBtn.onclick = function () {
+      [questionTa, descTa, hintsTa, targetIn, artifactTa].forEach(function(el){ el.value = ''; });
+      catSel.value = 'Auto Detect';
+      ansTypeSel.value = 'Auto Detect';
+      fileIn.value = '';
+      outWrap.innerHTML = '';
+    };
+
+    return w;
+  }
+
   /* ---------- main ---------- */
   state.tab = TABS[0];
   function renderBody() {
@@ -545,6 +1483,9 @@ function initToolkit(root, opts) {
     if (state.tab === 'Hash / JWT') view = hashTab();
     if (state.tab === 'XOR') view = xorTab();
     if (state.tab === 'Payloads') view = payloadTab();
+    if (state.tab === 'Solver') view = solverTab();
+    if (state.tab === 'Question Solver') view = questionSolverTab();
+    if (state.tab === 'Challenge') view = challengeTab();
     if (view) bodyEl.appendChild(view);
   }
 

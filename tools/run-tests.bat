@@ -1,8 +1,6 @@
 @echo off
-REM CTF Master - run the full test suite (core + store + server + extension).
-REM Usage:  tools\run-tests.bat   (or run start-dashboard, then just run tests)
-REM NOTE: sync-extension-shared.js is an EXPLICIT maintenance command.
-REM       It is NOT run here to avoid silently repairing drift.
+REM CTF Master - full regression suite. Requires Node.js; no npm install needed.
+REM Shared-file synchronization is explicit: run tools\sync-extension-shared.js manually.
 setlocal
 cd /d "%~dp0.."
 set FAIL=0
@@ -12,30 +10,48 @@ echo  CTF Master test suite
 echo ============================================
 
 echo.
-echo [1/5] Core library tests (test-core.js)
+echo [1/9] Core library tests (93 checks)
 node tools\test-core.js
 if errorlevel 1 set FAIL=1
 
 echo.
-echo [2/5] Store safety tests (test-store.js)
+echo [2/9] Store safety tests (30 checks)
 node tools\test-store.js
 if errorlevel 1 set FAIL=1
 
 echo.
-echo [3/5] Dashboard UI security tests (test-dashboard.js)
+echo [3/9] Dashboard UI security tests (13 checks)
 node tools\test-dashboard.js
 if errorlevel 1 set FAIL=1
 
 echo.
-echo [4/5] Server security tests (test-server.js)
+echo [4/9] Server security tests (27 checks)
 node tools\test-server.js
 if errorlevel 1 set FAIL=1
 
 echo.
-echo [5/5] Extension runtime + shared sync verification
+echo [5/9] Extension shared sync verification (28 checks)
 node tools\test-extension-shared-sync.js
 if errorlevel 1 set FAIL=1
+
+echo.
+echo [6/9] Extension runtime tests (44 checks)
 node tools\test-extension-runtime.js
+if errorlevel 1 set FAIL=1
+
+echo.
+echo [7/9] Auto solver tests (53 checks)
+node tools\test-solver.js
+if errorlevel 1 set FAIL=1
+
+echo.
+echo [8/9] Challenge solver tests (63 checks)
+node tools\test-challenge-solver.js
+if errorlevel 1 set FAIL=1
+
+echo.
+echo [9/9] Question solver tests (53 checks)
+node tools\test-question-solver.js
 if errorlevel 1 set FAIL=1
 
 echo.
@@ -43,6 +59,6 @@ if "%FAIL%"=="1" (
   echo RESULT: SOME TESTS FAILED
   exit /b 1
 ) else (
-  echo RESULT: ALL TESTS PASSED
+  echo RESULT: ALL TESTS PASSED - 404 checks
   exit /b 0
 )
