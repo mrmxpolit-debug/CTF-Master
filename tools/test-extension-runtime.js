@@ -341,6 +341,53 @@ ok('background.js has no shared requires', !backgroundJs.includes('require(') &&
     global.alert = origAlert;
   })();
 })().then(function () {
+  /* 13. Extension manifest minimal permissions & Live Page Reader checks */
+  var manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../extension/manifest.json'), 'utf8'));
+  var perms = manifest.permissions || [];
+  ok('manifest.json keeps minimal MV3 permissions only',
+    perms.length === 4 &&
+    perms.indexOf('contextMenus') >= 0 &&
+    perms.indexOf('activeTab') >= 0 &&
+    perms.indexOf('scripting') >= 0 &&
+    perms.indexOf('storage') >= 0 &&
+    !manifest.host_permissions
+  );
+
+  var popupHtml2 = fs.readFileSync(path.join(__dirname, '../extension/popup.html'), 'utf8');
+  var popupJsSrc = fs.readFileSync(path.join(__dirname, '../extension/js/popup.js'), 'utf8');
+  var liveReaderSrc = fs.readFileSync(path.join(__dirname, '../extension/js/live-reader.js'), 'utf8');
+  ok('popup.html loads js/live-reader.js', popupHtml2.includes('js/live-reader.js'));
+  ok('popup.js and live-reader.js have zero native alert/confirm/prompt', !/\b(alert|confirm|prompt)\s*\(/.test(popupJsSrc) && !/\b(alert|confirm|prompt)\s*\(/.test(liveReaderSrc));
+  ok('live-reader.js never accesses document.cookie or localStorage', !/document\.cookie|localStorage|sessionStorage/.test(liveReaderSrc));
+
+  require('../extension/js/live-reader.js');
+  var LR = globalThis.CTFLiveReader;
+  ok('CTFLiveReader exports expected functions', !!LR && typeof LR.checkReadableUrl === 'function' && typeof LR.extractChallengeContextFromSnapshot === 'function' && typeof LR.buildDashboardLiveUrl === 'function');
+
+  ok('checkReadableUrl allows https challenge page', LR.checkReadableUrl('https://ctf.c3ihub.org/challenges#12').readable === true);
+  ok('checkReadableUrl refuses chrome://settings', LR.checkReadableUrl('chrome://settings').readable === false);
+  ok('checkReadableUrl refuses edge://flags', LR.checkReadableUrl('edge://flags').readable === false);
+  ok('checkReadableUrl refuses about:blank', LR.checkReadableUrl('about:blank').readable === false);
+  ok('checkReadableUrl refuses Chrome Web Store', LR.checkReadableUrl('https://chromewebstore.google.com/detail/xyz').readable === false);
+  ok('checkReadableUrl refuses file:// without fallback permission', LR.checkReadableUrl('file:///tmp/test.html').readable === false);
+
+  var parsedCtx = LR.extractChallengeContextFromSnapshot({
+    pageTitle: 'Challenges | C3iHub IIT Kanpur',
+    sourceUrl: 'https://ctf.c3ihub.org/challenges',
+    sourceHost: 'ctf.c3ihub.org',
+    headings: ['Layer Cake'],
+    visibleText: 'Layer Cake\n300 pts · Medium\nDecode the attached archive.\nFlag format: C3i{...}\nHint 1: Check trailing bytes.\nConnect: nc chal.c3ihub.org 9001',
+    links: [{ name: 'layer.zip', url: 'https://ctf.c3ihub.org/files/layer.zip' }]
+  });
+  ok('extractChallengeContextFromSnapshot parses competition and title', parsedCtx.competition.indexOf('C3iHub') >= 0 && parsedCtx.title === 'Layer Cake');
+  ok('extractChallengeContextFromSnapshot parses points, difficulty, and flagFormat', parsedCtx.points === '300' && parsedCtx.difficulty === 'Medium' && parsedCtx.flagFormat === 'C3i{...}');
+  ok('extractChallengeContextFromSnapshot parses hints, files, and nc target', parsedCtx.hints.length === 1 && parsedCtx.files.length === 1 && parsedCtx.target === 'chal.c3ihub.org:9001');
+
+  var liveDashUrl = LR.buildDashboardLiveUrl('http://127.0.0.1:3000/dashboard/index.html', parsedCtx);
+  ok('buildDashboardLiveUrl targets #live?ctx= safely', liveDashUrl.indexOf('http://127.0.0.1:3000/dashboard/index.html#live?ctx=') === 0);
+  var safeFallbackUrl = LR.buildDashboardLiveUrl('javascript:alert(1)', parsedCtx);
+  ok('buildDashboardLiveUrl rejects non-http dashboard URL', safeFallbackUrl.indexOf('http://localhost:8788/#live?ctx=') === 0);
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 }).catch(function (e) {

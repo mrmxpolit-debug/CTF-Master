@@ -2,6 +2,25 @@
 
 All notable changes to **CTF Master** are documented in this file.
 
+## Unreleased (Live CTF Solving Platform & Glassy Dashboard V44)
+
+### Added
+- **Live Solving Copilot & Flag Verification Engine** (`shared/ctf-live-copilot.js`):
+  - Local deterministic engine built atop `CTFCore`, `CTFMagic`, `CTFSolver`, `CTFChallengeSolver`, and `CTFPlaybooks` with explicit local-only transparency (no external AI calls or automatic flag submission).
+  - Supports 9 CTF categories (`Cryptography`, `Digital Forensics`, `Steganography`, `Web Security`, `Reverse Engineering`, `OSINT`, `Binary Exploitation`, `Network Analysis`, `Miscellaneous`), gap detection, follow-up prompts, file-byte summarization, and strict 4-state flag verification (`Candidate`, `Format checked`, `Evidence supported`, `Verified by competition platform`).
+- **4-Panel Live CTF Workspace (`#live`)** (`dashboard/js/live-workspace.js`, `dashboard/index.html`):
+  - Left: **Challenge Context** (editable metadata, attached file magic/string inspection, clipboard/JSON/`#live?ctx=...` import).
+  - Center: **Solving Copilot** (classification signals, missing-info prompts, step-by-step progress checklist, recommended CLI commands, follow-up clues).
+  - Right: **Evidence & Verification** (format & evidence scoring, manual candidate tester, explicit user-controlled platform verification toggle, collected evidence feed, Save to Challenge Tracker).
+  - Bottom: **Technical Workspace** tabs for Decoder & Tool Outputs, File Forensics & Strings, and Investigation Logs & History.
+- **Category Statistics Chart & Real-Time Challenge Search/Filter** (`dashboard/js/app.js`, `dashboard/css/style.css`):
+  - Pure-SVG donut + proportional category breakdown chart on Command Center (`#home`) with honest empty state and click-to-filter navigation.
+  - Real-time search input, category quick-filter chips, difficulty/status filters, live result counter, and clear-filters control directly above the Challenge Tracker list.
+- **Extension Live Page Reader** (`extension/js/live-reader.js`, `extension/popup.html`, `extension/js/popup.js`, `extension/css/popup.css`):
+  - User-initiated active-tab extraction of visible challenge context (title, competition cues, points, difficulty, flag format, hints, file links) without touching cookies, tokens, storage, or password inputs; retains minimal MV3 permissions (`contextMenus`, `activeTab`, `scripting`, `storage`), gracefully refuses restricted browser URLs, and includes manual text fallback + direct `#live?ctx=...` handoff.
+- **Regression Coverage** (`tools/test-live-copilot.js`, `tools/test-dashboard.js`, `tools/test-extension-runtime.js`, `package.json`, `tools/run-tests.bat`):
+  - Expanded test coverage to `585` checks across `12` suites in strict parity between `npm test` and `tools/run-tests.bat`.
+
 ## Unreleased (V1.2 Hardening)
 
 ### Added

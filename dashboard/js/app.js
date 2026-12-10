@@ -404,6 +404,7 @@ window.UI = UI;
   /* ---------- shell ---------- */
   var NAV = [
     { id: 'home', label: 'Home', section: null },
+    { id: 'live', label: 'Live Workspace', section: null },
     { id: 'analyzer', label: 'Analyzer', section: 'work' },
     { id: 'challenges', label: 'Challenges', section: 'work' },
     { id: 'playbooks', label: 'Playbooks', section: 'work' },
@@ -439,7 +440,10 @@ window.UI = UI;
   }
 
   function route() {
-    var id = (location.hash || '#home').slice(1);
+    var rawHash = (location.hash || '#home').slice(1);
+    var qIdx = rawHash.indexOf('?');
+    var id = qIdx >= 0 ? rawHash.slice(0, qIdx) : rawHash;
+    var queryStr = qIdx >= 0 ? rawHash.slice(qIdx + 1) : '';
     if (!Views[id]) id = 'home';
     buildNav(id);
     var main = document.getElementById('main');
@@ -448,7 +452,7 @@ window.UI = UI;
       main._ctfmWidgetUnsub = null;
     }
     main.innerHTML = '';
-    try { Views[id](main); }
+    try { Views[id](main, queryStr); }
     catch (e) {
       main.appendChild(UI.el('p', 'bad', 'View error: ' + e.message));
       console.error(e);
@@ -458,10 +462,134 @@ window.UI = UI;
   window.CTFViews = Views;
   window.CTFRouter = { start: function () { window.addEventListener('hashchange', route); route(); } };
 
+  var CATEGORY_META = [
+    { name: 'Web', color: '#38bdf8' },
+    { name: 'Crypto', color: '#a78bfa' },
+    { name: 'Forensics', color: '#4ade80' },
+    { name: 'Reversing', color: '#fbbf24' },
+    { name: 'Pwn', color: '#f87171' },
+    { name: 'OSINT', color: '#60a5fa' },
+    { name: 'Misc', color: '#94a3b8' }
+  ];
+
+  function renderCategoryStatsChart(parent, challenges) {
+    var card = UI.el('section', 'card chart-card');
+    card.id = 'categoryStatsChart';
+    if (card.setAttribute) card.setAttribute('aria-label', 'Solved challenges by category');
+
+    var solvedList = challenges.filter(function (c) { return c.status === 'solved'; });
+    var totalSolved = solvedList.length;
+    var activeCategories = 0;
+
+    var rows = CATEGORY_META.map(function (meta) {
+      var catAll = challenges.filter(function (c) { return c.category === meta.name; }).length;
+      var catSolved = solvedList.filter(function (c) { return c.category === meta.name; }).length;
+      if (catSolved > 0) activeCategories++;
+      return {
+        name: meta.name,
+        color: meta.color,
+        solved: catSolved,
+        total: catAll,
+        sharePct: totalSolved ? Math.round((catSolved / totalSolved) * 100) : 0
+      };
+    });
+
+    var head = UI.el('div', 'cat-chart-head');
+    head.appendChild(UI.el('h3', '', 'Solved challenges by category'));
+    head.appendChild(UI.el('span', 'cat-chart-summary',
+      totalSolved
+        ? (totalSolved + ' solved across ' + activeCategories + ' ' + (activeCategories === 1 ? 'category' : 'categories'))
+        : '0 solved challenges yet'
+    ));
+    card.appendChild(head);
+
+    if (!totalSolved) {
+      var empty = UI.el('div', 'empty-state');
+      empty.style.padding = '20px 12px';
+      empty.appendChild(UI.el('h3', '', 'No solved challenges logged yet'));
+      empty.appendChild(UI.el('p', '', 'Mark challenges solved in the Challenge Tracker or Live Workspace to view your category breakdown.'));
+      var emptyBtnRow = UI.el('div', 'btnrow empty-action');
+      emptyBtnRow.style.justifyContent = 'center';
+      var openLive = UI.el('button', 'btn primary btn-sm', 'Open Live Workspace');
+      openLive.type = 'button';
+      openLive.onclick = function () { location.hash = '#live'; };
+      var openChal = UI.el('button', 'btn btn-sm', 'Go to Challenge Tracker');
+      openChal.type = 'button';
+      openChal.onclick = function () { location.hash = '#challenges'; };
+      emptyBtnRow.appendChild(openLive);
+      emptyBtnRow.appendChild(openChal);
+      empty.appendChild(emptyBtnRow);
+      card.appendChild(empty);
+      parent.appendChild(card);
+      return;
+    }
+
+    var layout = UI.el('div', 'cat-chart-layout');
+
+    // Pure-SVG Donut chart
+    var radius = 44;
+    var circumference = 2 * Math.PI * radius;
+    var offset = 0;
+    var svgParts = [
+      '<svg class="cat-donut-svg" viewBox="0 0 120 120" role="img" aria-label="Solved challenge distribution donut chart">',
+      '<circle class="cat-donut-track" cx="60" cy="60" r="' + radius + '"></circle>'
+    ];
+    rows.forEach(function (r) {
+      if (!r.solved) return;
+      var dashLen = (r.solved / totalSolved) * circumference;
+      svgParts.push(
+        '<circle class="cat-donut-seg" cx="60" cy="60" r="' + radius + '" stroke="' + r.color + '" ' +
+        'stroke-dasharray="' + dashLen.toFixed(2) + ' ' + circumference.toFixed(2) + '" ' +
+        'stroke-dashoffset="' + (-offset).toFixed(2) + '" data-cat="' + esc(r.name) + '">' +
+        '<title>' + esc(r.name) + ': ' + r.solved + ' solved (' + r.sharePct + '%)</title></circle>'
+      );
+      offset += dashLen;
+    });
+    svgParts.push('</svg>');
+
+    var donutWrap = UI.el('div', 'cat-donut-wrap');
+    donutWrap.innerHTML = svgParts.join('');
+    var center = UI.el('div', 'cat-donut-center');
+    center.appendChild(UI.el('b', '', String(totalSolved)));
+    center.appendChild(UI.el('span', '', 'Solved'));
+    donutWrap.appendChild(center);
+    layout.appendChild(donutWrap);
+
+    // Interactive category bars
+    var barList = UI.el('div', 'cat-bar-list');
+    rows.forEach(function (r) {
+      var btn = UI.el('button', 'cat-bar-btn');
+      btn.type = 'button';
+      if (btn.setAttribute) btn.setAttribute('aria-label', 'Filter ' + r.name + ' challenges: ' + r.solved + ' solved of ' + r.total);
+      btn.onclick = function () { location.hash = '#challenges?category=' + encodeURIComponent(r.name); };
+
+      var lbl = UI.el('span', 'cat-bar-label');
+      var sw = UI.el('i', 'cat-swatch');
+      sw.style.background = r.color;
+      lbl.appendChild(sw);
+      lbl.appendChild(document.createTextNode(r.name));
+
+      var track = UI.el('span', 'cat-bar-track');
+      var fill = UI.el('i', 'cat-bar-fill');
+      fill.style.width = (r.solved ? Math.max(4, r.sharePct) : 0) + '%';
+      fill.style.background = r.color;
+      track.appendChild(fill);
+
+      var meta = UI.el('span', 'cat-bar-meta', r.solved + '/' + r.total + ' · ' + r.sharePct + '%');
+      btn.appendChild(lbl);
+      btn.appendChild(track);
+      btn.appendChild(meta);
+      barList.appendChild(btn);
+    });
+    layout.appendChild(barList);
+    card.appendChild(layout);
+    parent.appendChild(card);
+  }
+
   /* ================= HOME ================= */
   Views.home = function (main) {
     main.appendChild(UI.el('h1', '', 'Command Center'));
-    main.appendChild(UI.el('p', 'sub', 'Your master-level CTF workspace — track challenges, decode anything, follow playbooks.'));
+    main.appendChild(UI.el('p', 'sub', 'Live CTF Solving Platform — track progress, analyze active competition challenges, and verify evidence locally.'));
 
     var d = Store.data;
     var total = d.challenges.length;
@@ -481,6 +609,8 @@ window.UI = UI;
       window.CTFTimer.renderWidget(main);
     }
 
+    renderCategoryStatsChart(main, d.challenges);
+
     // progress by difficulty
     var diffs = ['Easy', 'Medium', 'Hard', 'Master'];
     var pc = UI.section(main, 'Progress by difficulty');
@@ -499,7 +629,7 @@ window.UI = UI;
     // recent
     var rc = UI.section(main, 'Recent challenges');
     var recent = d.challenges.slice(0, 6);
-    if (!recent.length) rc.appendChild(UI.el('p', 'muted', 'No challenges yet — add your first one in the Challenges tab.'));
+    if (!recent.length) rc.appendChild(UI.el('p', 'muted', 'No challenges yet — open Live Workspace or add your first challenge in Challenges.'));
     else {
       var t = UI.el('table', 'tbl');
       t.innerHTML = '<tr><th>Title</th><th>Category</th><th>Difficulty</th><th>Status</th></tr>';
@@ -515,8 +645,8 @@ window.UI = UI;
 
     var quick = UI.section(main, 'Quick actions');
     var row = UI.el('div', 'btnrow');
-    [['+ Add challenge', '#challenges'], ['Open a playbook', '#playbooks'], ['Decode something', '#decoder']].forEach(function (q) {
-      var b = UI.el('button', 'btn', q[0]);
+    [['Open Live Workspace', '#live', true], ['+ Add challenge', '#challenges', false], ['Open a playbook', '#playbooks', false], ['Decode something', '#decoder', false]].forEach(function (q) {
+      var b = UI.el('button', q[2] ? 'btn primary' : 'btn', q[0]);
       b.onclick = function () { location.hash = q[1]; };
       row.appendChild(b);
     });
@@ -527,13 +657,22 @@ window.UI = UI;
   function esc(s) { return UI.esc(s); }
 
   /* ================= CHALLENGES ================= */
-  Views.challenges = function (main) {
+  Views.challenges = function (main, queryStr) {
     main.appendChild(UI.el('h1', '', 'Challenge Tracker'));
-    main.appendChild(UI.el('p', 'sub', 'Log every challenge. Notes persist locally; export before switching machines.'));
+    main.appendChild(UI.el('p', 'sub', 'Log every challenge. Search and filter live; notes persist locally until exported.'));
 
     var CATS = ['Web', 'Crypto', 'Forensics', 'Reversing', 'Pwn', 'OSINT', 'Misc'];
     var DIFFS = ['Easy', 'Medium', 'Hard', 'Master'];
     var STATUSES = ['todo', 'progress', 'solved'];
+
+    var initialCat = '';
+    if (queryStr && queryStr.indexOf('category=') >= 0) {
+      try {
+        var params = new URLSearchParams(queryStr);
+        var qCat = params.get('category');
+        if (qCat && CATS.indexOf(qCat) >= 0) initialCat = qCat;
+      } catch (e) {}
+    }
 
     // --- add form ---
     var formCard = UI.section(main, 'Add challenge');
@@ -552,6 +691,7 @@ window.UI = UI;
     g2.appendChild(UI.fld('URL', url)); g2.appendChild(UI.fld('Flag', flag));
     formCard.appendChild(g2);
     var addBtn = UI.el('button', 'btn primary', '+ Add challenge');
+    addBtn.type = 'button';
     addBtn.onclick = function () {
       if (!title.value.trim()) { flashEl(addBtn, 'Title needed!'); return; }
       Store.addChallenge({ title: title.value.trim(), event: event_.value.trim(), category: cat.value, difficulty: diff.value, status: 'todo', url: url.value.trim(), flag: flag.value.trim(), notes: '' });
@@ -562,16 +702,81 @@ window.UI = UI;
 
     function flashEl(btn, m) { var o = btn.textContent; btn.textContent = m; setTimeout(function () { btn.textContent = o; }, 1200); }
 
-    // --- filters & report export ---
-    var filtCard = UI.section(main, 'Filter & export');
-    var fg = UI.el('div', 'grid3');
-    var fq = document.createElement('input'); fq.type = 'search'; fq.placeholder = 'search title/event/flag/notes...';
-    var fcat = document.createElement('select'); fcat.appendChild(new Option('all categories', '')); CATS.forEach(function (c) { fcat.appendChild(new Option(c, c)); });
-    var fdiff = document.createElement('select'); fdiff.appendChild(new Option('all difficulties', '')); DIFFS.forEach(function (c) { fdiff.appendChild(new Option(c, c)); });
-    var fstat = document.createElement('select'); fstat.appendChild(new Option('all statuses', '')); STATUSES.forEach(function (c) { fstat.appendChild(new Option(c, c)); });
-    [ [fq,'Search'], [fcat,'Category'], [fdiff,'Difficulty'] ].forEach(function(p){ fg.appendChild(UI.fld(p[1], p[0])); });
-    fg.appendChild(UI.fld('Status', fstat));
+    // --- real-time search & filter bar directly above the challenge list ---
+    var filtCard = UI.section(main, 'Search & filter challenges', 'chal-search-bar');
+    filtCard.id = 'challengeSearchBar';
+    var headRow = filtCard.querySelector('h3');
+    if (headRow) headRow.style.marginBottom = '0';
+    var searchHead = UI.el('div', 'chal-search-head');
+    if (headRow && headRow.parentNode === filtCard) filtCard.removeChild(headRow);
+    searchHead.appendChild(headRow || UI.el('h3', '', 'Search & filter challenges'));
+    var matchCountEl = UI.el('span', 'chal-count');
+    matchCountEl.id = 'challengeMatchCount';
+    searchHead.appendChild(matchCountEl);
+    filtCard.appendChild(searchHead);
+
+    var fg = UI.el('div', 'chal-filter-grid');
+    var fq = document.createElement('input');
+    fq.type = 'search';
+    fq.id = 'challengeSearchInput';
+    fq.placeholder = 'Search by title, category, event, flag, notes...';
+    if (fq.setAttribute) fq.setAttribute('aria-label', 'Search challenges');
+
+    var fcat = document.createElement('select');
+    fcat.id = 'challengeCategorySelect';
+    fcat.appendChild(new Option('All categories', ''));
+    CATS.forEach(function (c) { fcat.appendChild(new Option(c, c)); });
+    if (initialCat) fcat.value = initialCat;
+
+    var fdiff = document.createElement('select');
+    fdiff.id = 'challengeDifficultySelect';
+    fdiff.appendChild(new Option('All difficulties', ''));
+    DIFFS.forEach(function (c) { fdiff.appendChild(new Option(c, c)); });
+
+    var fstat = document.createElement('select');
+    fstat.id = 'challengeStatusSelect';
+    fstat.appendChild(new Option('All statuses', ''));
+    STATUSES.forEach(function (c) { fstat.appendChild(new Option(c, c)); });
+
+    var clearBtn = UI.el('button', 'btn btn-sm', 'Clear filters');
+    clearBtn.type = 'button';
+    clearBtn.id = 'challengeClearFilters';
+
+    [ [fq,'Search'], [fcat,'Category'], [fdiff,'Difficulty'], [fstat,'Status'] ].forEach(function(p){ fg.appendChild(UI.fld(p[1], p[0])); });
+    fg.appendChild(clearBtn);
     filtCard.appendChild(fg);
+
+    // Quick-filter category buttons
+    var chipRow = UI.el('div', 'chal-chip-row');
+    chipRow.id = 'challengeCategoryChips';
+    if (chipRow.setAttribute) {
+      chipRow.setAttribute('role', 'group');
+      chipRow.setAttribute('aria-label', 'Quick filter by category');
+    }
+    var chipButtons = [];
+    function buildChip(label, val) {
+      var b = UI.el('button', 'filter-chip', label);
+      b.type = 'button';
+      b._catVal = val;
+      b.onclick = function () {
+        fcat.value = val;
+        renderTable();
+      };
+      chipButtons.push(b);
+      chipRow.appendChild(b);
+    }
+    buildChip('All', '');
+    CATS.forEach(function (c) { buildChip(c, c); });
+    filtCard.appendChild(chipRow);
+
+    function resetFilters() {
+      fq.value = '';
+      fcat.value = '';
+      fdiff.value = '';
+      fstat.value = '';
+      renderTable();
+    }
+    clearBtn.onclick = resetFilters;
     [fq, fcat, fdiff, fstat].forEach(function (ctl) { ctl.oninput = renderTable; ctl.onchange = renderTable; });
 
     if (window.CTFReport) {
@@ -598,23 +803,61 @@ window.UI = UI;
       filtCard.appendChild(repRow);
     }
 
-    // --- table ---
+    // --- challenge list ---
     var tableHolder = UI.el('div');
+    tableHolder.id = 'challengeListSection';
     main.appendChild(tableHolder);
 
     function renderTable() {
       tableHolder.innerHTML = '';
+      var q = (fq.value || '').trim().toLowerCase();
+      var totalCount = Store.data.challenges.length;
+
+      chipButtons.forEach(function (b) {
+        var isActive = (b._catVal || '') === (fcat.value || '');
+        b.className = 'filter-chip' + (isActive ? ' active' : '');
+        if (b.setAttribute) b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+
+      var hasFilter = Boolean(q || fcat.value || fdiff.value || fstat.value);
+      clearBtn.disabled = !hasFilter;
+
       var list = Store.data.challenges.filter(function (c) {
         if (fcat.value && c.category !== fcat.value) return false;
         if (fdiff.value && c.difficulty !== fdiff.value) return false;
         if (fstat.value && c.status !== fstat.value) return false;
-        if (fq.value) {
-          var hay = (c.title + ' ' + c.event + ' ' + c.flag + ' ' + c.notes + ' ' + c.url).toLowerCase();
-          if (hay.indexOf(fq.value.toLowerCase()) < 0) return false;
+        if (q) {
+          var hay = (c.title + ' ' + c.category + ' ' + c.difficulty + ' ' + c.event + ' ' + c.flag + ' ' + c.notes + ' ' + c.url).toLowerCase();
+          if (hay.indexOf(q) < 0) return false;
         }
         return true;
       });
-      if (!list.length) { tableHolder.appendChild(UI.el('p', 'muted', 'Nothing matches.')); return; }
+
+      matchCountEl.textContent = 'Showing ' + list.length + ' of ' + totalCount + (totalCount === 1 ? ' challenge' : ' challenges');
+
+      if (!totalCount) {
+        var emptyAll = UI.el('div', 'card empty-state');
+        emptyAll.appendChild(UI.el('h3', '', 'No challenges logged yet'));
+        emptyAll.appendChild(UI.el('p', '', 'Add a challenge above or capture one from an active CTF page via the Live Workspace.'));
+        tableHolder.appendChild(emptyAll);
+        return;
+      }
+
+      if (!list.length) {
+        var noMatch = UI.el('div', 'card empty-state');
+        noMatch.appendChild(UI.el('h3', '', 'No matching challenges'));
+        noMatch.appendChild(UI.el('p', '', 'No records matched your current search or filters.'));
+        var rstWrap = UI.el('div', 'btnrow empty-action');
+        rstWrap.style.justifyContent = 'center';
+        var rstBtn = UI.el('button', 'btn btn-sm', 'Clear active filters');
+        rstBtn.type = 'button';
+        rstBtn.onclick = resetFilters;
+        rstWrap.appendChild(rstBtn);
+        noMatch.appendChild(rstWrap);
+        tableHolder.appendChild(noMatch);
+        return;
+      }
+
       list.forEach(function (c) { tableHolder.appendChild(challengeRow(c)); });
     }
 

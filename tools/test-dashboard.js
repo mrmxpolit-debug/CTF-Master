@@ -28,9 +28,11 @@ class El {
     this._innerHTML = '';
     this._text = '';
     this.onclick = null;
+    this.oninput = null;
     this.onchange = null;
     this.rows = 0;
     this.value = '';
+    this.checked = false;
     this.placeholder = '';
     this.type = '';
     this.disabled = false;
@@ -125,6 +127,7 @@ documentShim = {
   body: bodyEl,
   activeElement: bodyEl,
   createElement: (t) => new El(t),
+  createTextNode: (t) => { const n = new El('#text'); n.textContent = String(t); return n; },
   getElementById: (id) => {
     if (id === 'app') return appEl;
     if (id === 'nav') return navEl;
@@ -146,6 +149,18 @@ documentShim = {
   }
 };
 
+const memStorage = {};
+global.localStorage = {
+  getItem: (k) => (Object.prototype.hasOwnProperty.call(memStorage, k) ? memStorage[k] : null),
+  setItem: (k, v) => { memStorage[k] = String(v); },
+  removeItem: (k) => { delete memStorage[k]; }
+};
+global.Option = function (text, value) {
+  const o = new El('option');
+  o.textContent = String(text || '');
+  o.value = value !== undefined ? String(value) : String(text || '');
+  return o;
+};
 global.window = global;
 global.document = documentShim;
 try { Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText: () => Promise.resolve() } }, configurable: true }); } catch (e) {}
@@ -153,8 +168,14 @@ global.location = { hash: '#home' };
 global.addEventListener = () => {};
 
 require(path.resolve(__dirname, '../shared/ctf-core.js'));
+require(path.resolve(__dirname, '../shared/magics.js'));
+require(path.resolve(__dirname, '../shared/playbooks.js'));
+require(path.resolve(__dirname, '../shared/ctf-solver.js'));
+require(path.resolve(__dirname, '../shared/ctf-challenge-solver.js'));
+require(path.resolve(__dirname, '../shared/ctf-live-copilot.js'));
 require(path.resolve(__dirname, '../dashboard/js/store.js'));
 require(path.resolve(__dirname, '../dashboard/js/app.js'));
+require(path.resolve(__dirname, '../dashboard/js/live-workspace.js'));
 
 const UI = global.window.UI;
 ok('UI object defined', !!UI && typeof UI === 'object');
@@ -350,6 +371,69 @@ async function runAsyncChecks() {
   ok('downloadBlob surfaces error via UI.showError when URL.createObjectURL throws', errDlRes.ok === false && errDlRes.message.indexOf('Simulated quota error') >= 0 && !!lastToast && lastToast.className.indexOf('toast-error') >= 0);
   if (lastToast) UI.dismissNotification(lastToast);
   global.URL = origURL;
+
+  /* ---- V44 Category Statistics Chart (empty & populated, zero dummy data) ---- */
+  const Store = global.window.CTFStore;
+  ok('Store starts with zero dummy challenges', Store.data.challenges.length === 0);
+  mainEl.innerHTML = '';
+  global.window.CTFViews.home(mainEl);
+  const emptyChart = findById(mainEl, 'categoryStatsChart');
+  ok('Home renders #categoryStatsChart even at 0 challenges', !!emptyChart && !!emptyChart.querySelector('.empty-state') && !emptyChart.querySelector('.cat-donut-wrap'));
+
+  Store.addChallenge({ title: 'SQLi Login', category: 'Web', difficulty: 'Easy', status: 'solved', flag: 'flag{sqli}' });
+  Store.addChallenge({ title: 'RSA Exponent', category: 'Crypto', difficulty: 'Medium', status: 'solved', flag: 'flag{rsa}' });
+  Store.addChallenge({ title: 'Pending Pwn', category: 'Pwn', difficulty: 'Hard', status: 'todo' });
+
+  mainEl.innerHTML = '';
+  global.window.CTFViews.home(mainEl);
+  const popChart = findById(mainEl, 'categoryStatsChart');
+  const donutSvgHtml = popChart && popChart.querySelector('.cat-donut-wrap') ? popChart.querySelector('.cat-donut-wrap').innerHTML : '';
+  ok('Populated Home chart renders SVG donut and category bars', !!popChart && donutSvgHtml.indexOf('cat-donut-seg') >= 0 && popChart.querySelectorAll('.cat-bar-btn').length === 7);
+
+  /* ---- V44 Challenge List Real-Time Search & Filter Bar ---- */
+  mainEl.innerHTML = '';
+  global.window.CTFViews.challenges(mainEl);
+  const searchBar = findById(mainEl, 'challengeSearchBar');
+  const searchIn = findById(mainEl, 'challengeSearchInput');
+  const catSel = findById(mainEl, 'challengeCategorySelect');
+  const clearBtn = findById(mainEl, 'challengeClearFilters');
+  const matchCount = findById(mainEl, 'challengeMatchCount');
+  const listSection = findById(mainEl, 'challengeListSection');
+  ok('Challenges renders search/filter bar above list', !!searchBar && !!searchIn && !!listSection && matchCount.textContent.indexOf('Showing 3 of 3') >= 0);
+
+  searchIn.value = 'RSA';
+  searchIn.oninput();
+  ok('Real-time search filters challenge cards immediately', listSection.children.length === 1 && matchCount.textContent.indexOf('Showing 1 of 3') >= 0);
+
+  clearBtn.onclick();
+  ok('Clear filters restores full challenge list', listSection.children.length === 3 && matchCount.textContent.indexOf('Showing 3 of 3') >= 0);
+
+  catSel.value = 'Web';
+  catSel.onchange();
+  ok('Category filter narrows challenge list', listSection.children.length === 1 && matchCount.textContent.indexOf('Showing 1 of 3') >= 0);
+
+  /* ---- V44 Live CTF Workspace 4-panel view & safety ---- */
+  const liveSrc = fs.readFileSync(path.resolve(__dirname, '../dashboard/js/live-workspace.js'), 'utf8');
+  ok('live-workspace.js has no native alert() or confirm()', !/\balert\s*\(/.test(liveSrc) && !/\bconfirm\s*\(/.test(liveSrc));
+
+  const importPayload = global.window.CTFLiveCopilot.encodeContextHash({
+    competition: 'C3iHub IIT Kanpur',
+    title: 'Encoded Note',
+    description: 'Decode the token.',
+    flagFormat: 'C3i{...}',
+    artifact: Buffer.from('C3i{ws_live_check}', 'utf8').toString('base64')
+  });
+  mainEl.innerHTML = '';
+  global.window.CTFViews.live(mainEl, 'ctx=' + encodeURIComponent(importPayload));
+  ok('Live Workspace renders all 4 panels',
+    !!findById(mainEl, 'liveContextPanel') &&
+    !!findById(mainEl, 'liveCopilotPanel') &&
+    !!findById(mainEl, 'liveEvidencePanel') &&
+    !!findById(mainEl, 'liveTechnicalPanel')
+  );
+  const evPanel = findById(mainEl, 'liveEvidencePanel');
+  const candTexts = evPanel ? evPanel.querySelectorAll('code').map((c) => c.textContent) : [];
+  ok('Live Workspace surfaces decoded C3i flag candidate from imported ctx', candTexts.includes('C3i{ws_live_check}'));
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed (dashboard UI tests)');
   process.exit(fail ? 1 : 0);

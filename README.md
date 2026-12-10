@@ -32,6 +32,7 @@ npm run dev                              → http://localhost:3000/dashboard/ind
 | Instant analysis | Select text on any page → right-click → *Analyze in CTF Master* |
 | Page flag scanner | Right-click anywhere → *Scan page for flags* |
 | Auto-detect | Base64/hex/binary/Base32/morse/Baconian/URL/HTML/Caesar + zero-width & whitespace stego |
+| Live Page Reader | Extract visible challenge metadata (title, competition, points, flag format, hints, file links) with restricted-page guard + manual fallback and one-click transfer to `#live` |
 | Codec toolbox | Base64/32/58/Ascii85, hex/bin/dec/oct, URL, HTML entities |
 | Ciphers | Caesar sweep (scored), ROT47, Atbash, Vigenère, Rail fence, A1Z26, Baconian, Morse |
 | Hashes | MD5/SHA-1/SHA-256 compute + wordlist cracking + hash type identification |
@@ -44,11 +45,13 @@ npm run dev                              → http://localhost:3000/dashboard/ind
 Right-click menu also works with no selection: *Scan page for flags* grabs page text and hunts flag patterns (`flag{}`, `picoCTF{}`, custom regex from Settings).
 
 ### Dashboard
+- **4-Panel Live CTF Workspace (`#live`)** — dedicated live competition workspace featuring **Challenge Context** (editable fields, file byte attachment, hash/JSON import), **Solving Copilot** (local deterministic engine across all 9 CTF categories with gap detection, step-by-step plans, follow-up clues, and recommended CLI commands), **Evidence & Verification** (explicit 4-state lifecycle: `Candidate`, `Format checked`, `Evidence supported`, `Verified by competition platform`), and **Technical Workspace** (tool outputs, file forensics/strings, investigation logs & history).
+- **Category Statistics Chart & Live Search/Filter Bar** — SVG donut + interactive category distribution bars on Command Center (`#home`), plus a real-time search & category chip filter bar directly above the Challenge Tracker list.
 - **Live Countdown Timer & Stopwatch** — timestamp-accurate countdown timer (15m–4h presets, custom duration, `+5m`, optional Web Audio chime) and challenge stopwatch (lap splits, challenge linking, one-click log to challenge notes) on Command Center + persistent sidebar live monitor.
 - **Auto Solver & Question Solver** — recursively solve encoding chains; parse structured challenge questions, extract answer candidates and rank results with evidence.
 - **Smart Analyzer** — paste a challenge description: get instant categorization (Web/Crypto/Forensics/Rev/Pwn/OSINT/Misc), difficulty estimate (Easy → Master), suggested tools, prioritized attack plan with one-click log to tracker.
 - **Challenge Tracker & Writeup Reports** — every challenge by event/category/difficulty/status with notes, flags, links, search/filters, progress bars per difficulty, JSON export/import, plus **Markdown (`.md`) and multi-page PDF (`.pdf`) report export** with live preview and flag redaction.
-- **Iframe-Safe Glass UI** — translucent dark glassmorphism workspace with non-blocking toast notifications and accessible modal dialogs (`Tab`/`Shift+Tab` focus trap, background `inert`/`aria-hidden`, focus restoration, `Escape` dismissal, and zero native `alert()`/`confirm()` dependencies across both the dashboard and MV3 extension).
+- **Iframe-Safe Glass UI** — translucent dark glassmorphism workspace (V44) with non-blocking toast notifications and accessible modal dialogs (`Tab`/`Shift+Tab` focus trap, background `inert`/`aria-hidden`, focus restoration, `Escape` dismissal, and zero native `alert()`/`confirm()` dependencies across both the dashboard and MV3 extension).
 - **Command Builder** — describe your target → auto-generated, categorized shell commands for nmap, gobuster, ffuf, sqlmap, steghide, zsteg, volatility, hashcat, pwntools and more. Platform presets (HTB, THM, Pico).
 - **Guided Playbooks** — ordered methodology checklists for 7 categories × 4 difficulties (28 paths). Check steps off as you clear them; state is saved.
 - **Decoder Lab** — auto-detect + every codec + Caesar sweep + frequency analysis with Index of Coincidence.
@@ -65,21 +68,23 @@ ctf-master/
 ├── extension/          # MV3 browser extension (load unpacked)
 │   ├── manifest.json
 │   ├── background.js   # context menus + page scanning
-│   ├── popup.html/js   # quick toolbox (6 tabs)
+│   ├── popup.html/js   # Live Page Reader + quick toolbox (9 tabs)
 │   ├── analyzer.html   # full-page version for big inputs
 │   ├── options.html    # custom flag regexes + dashboard URL
 │   └── js/
-│       └── shared/     # packaged copies of canonical shared/ (auto-synced)
+│       ├── live-reader.js  # safe active-tab challenge extractor + manual fallback
+│       └── shared/         # packaged copies of canonical shared/ (auto-synced)
 ├── dashboard/          # local web app
 │   ├── index.html
-│   ├── css/style.css   # Glassy Dashboard V43 styles + responsive & print rules
-│   └── js/             # store, timer-widget, report-export, views (analyzer, commands, hex, labs, forensics…)
+│   ├── css/style.css   # Glassy Dashboard V44 styles + responsive & print rules
+│   └── js/             # store, timer-widget, report-export, live-workspace, views…
 ├── shared/             # core engine used by BOTH (canonical source)
-│   ├── ctf-core.js     # codecs/ciphers/hashes/xor/stego/detection
-│   ├── magics.js       # file signatures + forensics parsers
-│   ├── payloads.js     # payload reference
-│   ├── playbooks.js    # guided solving paths data
-│   └── wordlists.js    # built-in crack wordlist
+│   ├── ctf-core.js          # codecs/ciphers/hashes/xor/stego/detection
+│   ├── ctf-live-copilot.js  # local solving copilot, 9 categories, flag verification
+│   ├── magics.js            # file signatures + forensics parsers
+│   ├── payloads.js          # payload reference
+│   ├── playbooks.js         # guided solving paths data
+│   └── wordlists.js         # built-in crack wordlist
 ├── server.js           # Node entry point (0.0.0.0:3000 with iframe preview support)
 ├── package.json        # npm scripts (dev, start, build, lint, test)
 └── tools/
@@ -87,21 +92,22 @@ ctf-master/
     ├── sync-extension-shared.js   # copies shared/ -> extension/js/shared/
     ├── test-core.js               # core/magics regression + security tests
     ├── test-store.js              # localStorage store safety tests
-    ├── test-dashboard.js          # dashboard UI escaping, toast & dialog safety tests
+    ├── test-dashboard.js          # dashboard UI, chart, search & live workspace tests
     ├── test-timer.js              # countdown timer & stopwatch widget tests
     ├── test-report.js             # Markdown & PDF report export tests
     ├── test-server.js             # end-to-end server security tests
-    ├── test-extension-runtime.js  # extension dependency regression tests
+    ├── test-extension-runtime.js  # extension dependency + Live Page Reader tests
     ├── test-extension-shared-sync.js  # byte-for-byte sync verification
     ├── test-solver.js             # recursive auto-solver tests
     ├── test-challenge-solver.js   # challenge solver tests
-    └── test-question-solver.js    # question solver tests
+    ├── test-question-solver.js    # question solver tests
+    └── test-live-copilot.js       # live solving copilot & flag verification tests
 ```
 
 Run the full suite with `npm test` or `tools\run-tests.bat` (no npm install needed — zero external dependencies):
 
 ```
-93 core  +  30 store  +  53 dashboard-UI  +  28 timer  +  32 report  +  27 server-security  +  28 extension-shared-sync  +  66 extension-runtime  +  53 auto-solver  +  63 challenge-solver  +  53 question-solver  =  526 checks
+93 core  +  30 store  +  63 dashboard-UI  +  28 timer  +  32 report  +  27 server-security  +  28 extension-shared-sync  +  82 extension-runtime  +  53 auto-solver  +  63 challenge-solver  +  53 question-solver  +  33 live-copilot  =  585 checks
 ```
 
 Sync extension shared files manually (explicit maintenance command):
