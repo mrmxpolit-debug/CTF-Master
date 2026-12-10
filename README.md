@@ -11,6 +11,8 @@ A master-level CTF solving toolkit: **browser extension** (works alongside any C
 ### Dashboard
 ```
 Double-click  start-dashboard.bat        → http://localhost:8788/dashboard/index.html
+# or with npm:
+npm run dev                              → http://localhost:3000/dashboard/index.html
 ```
 (Root URL `/` redirects to the canonical dashboard URL. You can also just open `dashboard/index.html` directly — only SHA-384/512 hashing needs the server.)
 
@@ -42,9 +44,11 @@ Double-click  start-dashboard.bat        → http://localhost:8788/dashboard/ind
 Right-click menu also works with no selection: *Scan page for flags* grabs page text and hunts flag patterns (`flag{}`, `picoCTF{}`, custom regex from Settings).
 
 ### Dashboard
+- **Live Countdown Timer & Stopwatch** — timestamp-accurate countdown timer (15m–4h presets, custom duration, `+5m`, optional Web Audio chime) and challenge stopwatch (lap splits, challenge linking, one-click log to challenge notes) on Command Center + persistent sidebar live monitor.
 - **Auto Solver & Question Solver** — recursively solve encoding chains; parse structured challenge questions, extract answer candidates and rank results with evidence.
 - **Smart Analyzer** — paste a challenge description: get instant categorization (Web/Crypto/Forensics/Rev/Pwn/OSINT/Misc), difficulty estimate (Easy → Master), suggested tools, prioritized attack plan with one-click log to tracker.
-- **Challenge Tracker** — every challenge by event/category/difficulty/status with notes, flags, links, search/filters, progress bars per difficulty, JSON export/import.
+- **Challenge Tracker & Writeup Reports** — every challenge by event/category/difficulty/status with notes, flags, links, search/filters, progress bars per difficulty, JSON export/import, plus **Markdown (`.md`) and multi-page PDF (`.pdf`) report export** with live preview and flag redaction.
+- **Iframe-Safe Glass UI** — translucent dark glassmorphism workspace with non-blocking toast notifications and accessible modal dialogs (`Tab`/`Shift+Tab` focus trap, background `inert`/`aria-hidden`, focus restoration, `Escape` dismissal, and zero native `alert()`/`confirm()` dependencies across both the dashboard and MV3 extension).
 - **Command Builder** — describe your target → auto-generated, categorized shell commands for nmap, gobuster, ffuf, sqlmap, steghide, zsteg, volatility, hashcat, pwntools and more. Platform presets (HTB, THM, Pico).
 - **Guided Playbooks** — ordered methodology checklists for 7 categories × 4 difficulties (28 paths). Check steps off as you clear them; state is saved.
 - **Decoder Lab** — auto-detect + every codec + Caesar sweep + frequency analysis with Index of Coincidence.
@@ -68,31 +72,36 @@ ctf-master/
 │       └── shared/     # packaged copies of canonical shared/ (auto-synced)
 ├── dashboard/          # local web app
 │   ├── index.html
-│   └── js/             # store + views (analyzer, commands, hex, labs, forensics…)
+│   ├── css/style.css   # Glassy Dashboard V43 styles + responsive & print rules
+│   └── js/             # store, timer-widget, report-export, views (analyzer, commands, hex, labs, forensics…)
 ├── shared/             # core engine used by BOTH (canonical source)
 │   ├── ctf-core.js     # codecs/ciphers/hashes/xor/stego/detection
 │   ├── magics.js       # file signatures + forensics parsers
 │   ├── payloads.js     # payload reference
 │   ├── playbooks.js    # guided solving paths data
 │   └── wordlists.js    # built-in crack wordlist
+├── server.js           # Node entry point (0.0.0.0:3000 with iframe preview support)
+├── package.json        # npm scripts (dev, start, build, lint, test)
 └── tools/
-    ├── serve.js                   # local-only static server (bound to 127.0.0.1)
+    ├── serve.js                   # local-only static server (bound to 127.0.0.1 by default)
     ├── sync-extension-shared.js   # copies shared/ -> extension/js/shared/
     ├── test-core.js               # core/magics regression + security tests
     ├── test-store.js              # localStorage store safety tests
-    ├── test-dashboard.js          # dashboard UI escaping/rendering safety tests
+    ├── test-dashboard.js          # dashboard UI escaping, toast & dialog safety tests
+    ├── test-timer.js              # countdown timer & stopwatch widget tests
+    ├── test-report.js             # Markdown & PDF report export tests
     ├── test-server.js             # end-to-end server security tests
     ├── test-extension-runtime.js  # extension dependency regression tests
     ├── test-extension-shared-sync.js  # byte-for-byte sync verification
     ├── test-solver.js             # recursive auto-solver tests
     ├── test-challenge-solver.js   # challenge solver tests
-    └── test-question-solver.js   # question solver tests
+    └── test-question-solver.js    # question solver tests
 ```
 
-Run the full suite with `tools\run-tests.bat` (no npm install needed — zero dependencies):
+Run the full suite with `npm test` or `tools\run-tests.bat` (no npm install needed — zero external dependencies):
 
 ```
-93 core  +  30 store  +  13 dashboard-UI  +  27 server-security  +  28 extension-shared-sync  +  44 extension-runtime  +  53 auto-solver  +  63 challenge-solver  +  53 question-solver  =  404 checks
+93 core  +  30 store  +  53 dashboard-UI  +  28 timer  +  32 report  +  27 server-security  +  28 extension-shared-sync  +  66 extension-runtime  +  53 auto-solver  +  63 challenge-solver  +  53 question-solver  =  526 checks
 ```
 
 Sync extension shared files manually (explicit maintenance command):

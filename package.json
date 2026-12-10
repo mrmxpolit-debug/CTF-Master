@@ -1,0 +1,17 @@
+{
+  "name": "ctf-master",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A local-first CTF solving toolkit with challenge tracker, smart analyzer, decoder labs, hex viewer, forensics tools, and guided playbooks.",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"const fs=require('fs'); for (const p of ['server.js','tools/serve.js','dashboard/index.html']) { if (!fs.existsSync(p)) throw new Error('Missing '+p); } console.log('CTF Master build check passed');\"",
+    "lint": "node -e \"const fs=require('fs'), cp=require('child_process'); const files=['server.js']; for (const d of ['shared','dashboard/js','tools']) { for (const f of fs.readdirSync(d)) { if (f.endsWith('.js')) files.push(d+'/'+f); } } for (const f of files) { cp.execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' }); } console.log('Syntax check passed for '+files.length+' JS files');\"",
+    "test": "node tools/test-core.js && node tools/test-store.js && node tools/test-dashboard.js && node tools/test-timer.js && node tools/test-report.js && node tools/test-server.js && node tools/test-extension-shared-sync.js && node tools/test-extension-runtime.js && node tools/test-solver.js && node tools/test-challenge-solver.js && node tools/test-question-solver.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

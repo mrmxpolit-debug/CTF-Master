@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to **CTF Master** are documented in this file.
+
+## Unreleased (V1.2 Hardening)
+
+### Added
+- **Accessible Modal Focus Management & Strict ARIA** (`dashboard/js/app.js`, `dashboard/js/report-export.js`, `dashboard/css/style.css`, `dashboard/index.html`):
+  - Added cyclic `Tab` / `Shift+Tab` focus trapping, `focusin` escape guard, automatic saving and restoration of triggering `document.activeElement`, and background `#app` `inert` + `aria-hidden="true"` locking while modals are open (including safe handling for zero-focusable modals, replaced modals, `dismissible: false`, and detached trigger nodes).
+  - Enforced strict WAI-ARIA dialog/alertdialog semantics (`role="alertdialog"` + `aria-describedby` on `showConfirmDialog`, `aria-describedby` live summary linkage + keyboard-scrollable preview on `openReportModal`, mutually exclusive `aria-labelledby` vs `aria-label`, per-toast `aria-live="assertive|polite"` + `aria-atomic="true"`, `.modal-dialog:focus-visible` ring, and `lang="en"` + nav landmark label).
+- **Safe Download Resource Cleanup** (`dashboard/js/app.js`, `dashboard/js/forensics-view.js`, `dashboard/js/report-export.js`):
+  - Added centralized `UI.downloadBlob` helper for Settings JSON backups, Forensics offset extractions, and Markdown/PDF exports with temporary anchor cleanup, delayed `URL.revokeObjectURL` (avoiding premature revocation), and non-blocking error reporting.
+- **Regression Coverage** (`tools/test-dashboard.js`, `tools/test-report.js`, `tools/test-extension-runtime.js`, `tools/run-tests.bat`):
+  - Expanded test coverage to `526` automated checks across `11` suites (`dashboard-UI` `53`, `report` `32`, `extension-runtime` `66`), mirrored across `npm test` and `tools/run-tests.bat`.
+
+### Changed
+- **Extension Non-Blocking Notifications, ARIA & Clipboard Safety** (`extension/js/options.js`, `extension/js/toolkit.js`, `extension/popup.html`, `extension/analyzer.html`, `extension/options.html`):
+  - Replaced all native `alert()` calls in `options.js` with accessible inline `.flash` banners (`role="alert"` / `role="status"`, assertive/polite `aria-live`, `aria-atomic="true"`) and `chrome.runtime.lastError` handling.
+  - Replaced `alert(JSON.stringify(result, null, 2))` in Question Solver and Challenge Solver with an inline collapsible raw-JSON `.card` (`pre.out` + `Copy JSON`) and `aria-expanded` toggle, added `tablist`/`tab`/`aria-selected`/`tabpanel` ARIA roles, `lang="en"` / popup `<title>`, and async clipboard rejection handling (`Failed` indicator without unhandled promise rejections).
+
+## V1.1 (V43 Baseline)
+
+### Added
+- **Countdown Timer & Stopwatch Widget** (`dashboard/js/timer-widget.js`):
+  - Timestamp-accurate countdown timer (`15m`, `30m`, `1h`, `2h`, `4h` presets, custom H/M/S duration, `+5m` extension, optional Web Audio completion chime) and challenge stopwatch (lap/split recording, challenge linking, one-click solve-time logging to challenge notes).
+  - Persistent `localStorage` state (`ctfm_timer_v1`) immune to tab throttling and page reloads, plus a compact **Live Timers** sidebar monitor visible across all dashboard tabs.
+- **Solved Challenges Markdown & PDF Report Export** (`dashboard/js/report-export.js`):
+  - Zero-dependency `.md` writeup generator and standards-compliant multi-page PDF 1.4 binary generator (`CTFReport.buildMarkdown`, `CTFReport.buildPdfBytes`).
+  - Scope selector (`Solved only` / `All`), event filter, flag redaction toggle, Markdown table/fence escaping, `http(s)` URL validation, and live preview modal accessible from **Challenges** and **Settings & Data**.
+- **Iframe-Safe Non-Blocking UI** (`dashboard/js/app.js`, `dashboard/js/hex-viewer.js`):
+  - Added reusable `UI.showToast`, `UI.showSuccess`, `UI.showError`, `UI.showWarning`, `UI.dismissNotification`, `UI.showModal`, and `UI.showConfirmDialog`.
+  - Replaced all native `alert()` and `confirm()` calls in the dashboard (`app.js` and `hex-viewer.js`).
+- **Node Runtime & Test Parity**:
+  - Added `server.js`, `package.json`, `metadata.json`, `.env.example`, and `ALLOW_IFRAME` opt-in support in `tools/serve.js`.
+  - Added `tools/test-timer.js` (`28` checks) and `tools/test-report.js` (`27` checks), expanded `tools/test-dashboard.js` (`28` checks), and updated `tools/run-tests.bat` to match `npm test` (`11` suites, `474` checks).
+
+### Changed
+- **Glassy Dashboard V43** (`dashboard/css/style.css`):
+  - Upgraded the dashboard stylesheet to frosted dark glassmorphism with `backdrop-filter` blur, luminous hairline borders, subtle compositor-only card/modal entry animations, restrained cyan/blue/violet/emerald accents, and `@media (prefers-reduced-motion: reduce)` support.
+
+## v1.0.0 — 2026-09-10
+
+- Initial release of CTF Master browser extension (MV3) and local zero-dependency dashboard (`tools/serve.js`, `shared/`, `dashboard/`, `extension/`).
+- Included Smart Analyzer, Challenge Tracker, Command Builder, Guided Playbooks, Decoder/Hash/JWT/XOR/Stego Labs, Hex Viewer, File Forensics, Auto Solver, Question Solver, and 404 automated checks.

@@ -14,14 +14,26 @@ function initToolkit(root, opts) {
 
   var tabsEl = root.querySelector('#tkTabs');
   var bodyEl = root.querySelector('#tkBody');
+  if (tabsEl && tabsEl.setAttribute) {
+    tabsEl.setAttribute('role', 'tablist');
+    tabsEl.setAttribute('aria-label', 'Toolkit sections');
+  }
+  if (bodyEl && bodyEl.setAttribute) {
+    bodyEl.setAttribute('role', 'tabpanel');
+  }
   var TABS = ['Auto', 'Codec', 'Ciphers', 'Hash / JWT', 'XOR', 'Payloads', 'Solver', 'Question Solver', 'Challenge'];
 
   function renderTabs() {
     tabsEl.innerHTML = '';
     TABS.forEach(function (t) {
       var b = document.createElement('button');
+      b.type = 'button';
       b.className = 'tk-tab' + (state.tab === t ? ' active' : '');
       b.textContent = t;
+      if (b.setAttribute) {
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', state.tab === t ? 'true' : 'false');
+      }
       b.onclick = function () { state.tab = t; renderTabs(); renderBody(); };
       tabsEl.appendChild(b);
     });
@@ -39,10 +51,10 @@ function initToolkit(root, opts) {
   }
   function copyBtn(getText, label) {
     var b = el('button', 'btn btn-xs', label || 'Copy');
+    b.type = 'button';
     b.onclick = function () {
       var v = typeof getText === 'function' ? getText() : getText;
-      try { navigator.clipboard.writeText(String(v)); flash(b, 'Copied!'); }
-      catch (e) { flash(b, 'Failed'); }
+      copyValue(v, b);
     };
     return b;
   }
@@ -74,6 +86,47 @@ function initToolkit(root, opts) {
     var p = el('pre', 'out');
     p.textContent = String(text);
     return p;
+  }
+  function copyValue(text, btn) {
+    if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      flash(btn, 'Failed');
+      return;
+    }
+    try {
+      var res = navigator.clipboard.writeText(String(text));
+      if (res && typeof res.then === 'function') {
+        res.then(function () { flash(btn, 'Copied!'); }, function () { flash(btn, 'Failed'); });
+      } else {
+        flash(btn, 'Copied!');
+      }
+    } catch (e) {
+      flash(btn, 'Failed');
+    }
+  }
+  function attachAnalysisToggle(btn, host, result, closedLabel, openLabel) {
+    var analysisCard = null;
+    if (btn.setAttribute) btn.setAttribute('aria-expanded', 'false');
+    btn.onclick = function () {
+      if (analysisCard) {
+        var isHidden = analysisCard.style.display === 'none';
+        analysisCard.style.display = isHidden ? '' : 'none';
+        btn.textContent = isHidden ? openLabel : closedLabel;
+        if (btn.setAttribute) btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+        return;
+      }
+      analysisCard = el('div', 'card');
+      var head = el('div', 'guess-head');
+      head.appendChild(el('h3', '', 'FULL ANALYSIS JSON'));
+      var jsonStr = '';
+      try { jsonStr = JSON.stringify(result, null, 2); }
+      catch (e) { jsonStr = String(result); }
+      head.appendChild(copyBtn(function () { return jsonStr; }, 'Copy JSON'));
+      analysisCard.appendChild(head);
+      analysisCard.appendChild(pre(jsonStr));
+      host.appendChild(analysisCard);
+      btn.textContent = openLabel;
+      if (btn.setAttribute) btn.setAttribute('aria-expanded', 'true');
+    };
   }
   function getCustomPatterns(cb) {
     chrome.storage.local.get('ctfm_patterns', function (r) {
@@ -899,28 +952,22 @@ function initToolkit(root, opts) {
 
       // Buttons
       var btnRow = el('div', 'btnrow');
+      var analysisHost = el('div');
       if (result.bestAnswer) {
         var copyAns = el('button', 'btn', 'Copy Answer');
-        copyAns.onclick = function () {
-          navigator.clipboard.writeText(result.bestAnswer);
-          flash(copyAns, 'Copied!');
-        };
+        copyAns.onclick = function () { copyValue(result.bestAnswer, copyAns); };
         btnRow.appendChild(copyAns);
       }
       if (result.bestFlag) {
         var copyFlag = el('button', 'btn primary', 'Copy Flag');
-        copyFlag.onclick = function () {
-          navigator.clipboard.writeText(result.bestFlag);
-          flash(copyFlag, 'Copied!');
-        };
+        copyFlag.onclick = function () { copyValue(result.bestFlag, copyFlag); };
         btnRow.appendChild(copyFlag);
       }
       var showFull = el('button', 'btn', 'Show Analysis');
-      showFull.onclick = function () {
-        alert(JSON.stringify(result, null, 2));
-      };
+      attachAnalysisToggle(showFull, analysisHost, result, 'Show Analysis', 'Hide Analysis');
       btnRow.appendChild(showFull);
       outWrap.appendChild(btnRow);
+      outWrap.appendChild(analysisHost);
 
       // Alternative answers
       if (result.alternatives && result.alternatives.length) {
@@ -1230,28 +1277,22 @@ function initToolkit(root, opts) {
 
       // Buttons
       var btnRow = el('div', 'btnrow');
+      var analysisHost = el('div');
       if (result.bestAnswer) {
         var copyAns = el('button', 'btn', 'Copy Answer');
-        copyAns.onclick = function () {
-          navigator.clipboard.writeText(result.bestAnswer);
-          flash(copyAns, 'Copied!');
-        };
+        copyAns.onclick = function () { copyValue(result.bestAnswer, copyAns); };
         btnRow.appendChild(copyAns);
       }
       if (result.bestFlag) {
         var copyFlag = el('button', 'btn primary', 'Copy Flag');
-        copyFlag.onclick = function () {
-          navigator.clipboard.writeText(result.bestFlag);
-          flash(copyFlag, 'Copied!');
-        };
+        copyFlag.onclick = function () { copyValue(result.bestFlag, copyFlag); };
         btnRow.appendChild(copyFlag);
       }
       var showFull = el('button', 'btn', 'Show Full Analysis');
-      showFull.onclick = function () {
-        alert(JSON.stringify(result, null, 2));
-      };
+      attachAnalysisToggle(showFull, analysisHost, result, 'Show Full Analysis', 'Hide Full Analysis');
       btnRow.appendChild(showFull);
       outWrap.appendChild(btnRow);
+      outWrap.appendChild(analysisHost);
 
       // Alternative candidates
       if (result.alternatives && result.alternatives.length) {

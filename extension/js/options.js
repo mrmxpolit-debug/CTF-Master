@@ -10,43 +10,114 @@ function safeDashboardUrl(raw) {
   return null;
 }
 
+function clearNotice(container) {
+  if (!container) return;
+  if (container._noticeTimer) {
+    clearTimeout(container._noticeTimer);
+    container._noticeTimer = null;
+  }
+  var existing = container.querySelector ? container.querySelector('.flash') : null;
+  if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+}
+
+function showNotice(container, message, kind, autoHideMs) {
+  if (!container) return null;
+  clearNotice(container);
+  var type = (kind === 'error' || kind === 'warning' || kind === 'success' || kind === 'info') ? kind : 'info';
+  var isUrgent = (type === 'error' || type === 'warning');
+  var box = document.createElement('div');
+  box.className = 'flash ' + type;
+  if (box.setAttribute) {
+    box.setAttribute('role', isUrgent ? 'alert' : 'status');
+    box.setAttribute('aria-live', isUrgent ? 'assertive' : 'polite');
+    box.setAttribute('aria-atomic', 'true');
+  }
+  var textEl = document.createElement('span');
+  textEl.textContent = String(message == null ? '' : message);
+  box.appendChild(textEl);
+
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn btn-xs ghost';
+  closeBtn.textContent = 'Dismiss';
+  if (closeBtn.setAttribute) closeBtn.setAttribute('aria-label', 'Dismiss notice');
+  closeBtn.onclick = function () { clearNotice(container); };
+  box.appendChild(closeBtn);
+
+  container.appendChild(box);
+  if (typeof autoHideMs === 'number' && autoHideMs > 0) {
+    container._noticeTimer = setTimeout(function () { clearNotice(container); }, autoHideMs);
+  }
+  return box;
+}
+
 document.addEventListener('DOMContentLoaded', function () {
   var pat = document.getElementById('patterns');
   var dash = document.getElementById('dashUrl');
+  var saveBtn = document.getElementById('save');
+  var saveDashBtn = document.getElementById('saveDash');
+  var patCard = (saveBtn && saveBtn.parentNode) || document.body;
+  var dashCard = (saveDashBtn && saveDashBtn.parentNode) || document.body;
+  var savedMsg = document.getElementById('savedMsg');
+  var savedDash = document.getElementById('savedDash');
+
   chrome.storage.local.get(['ctfm_patterns', 'ctfm_dashboard_url'], function (r) {
-    if (Array.isArray(r.ctfm_patterns)) pat.value = r.ctfm_patterns.join('\n');
-    dash.value = r.ctfm_dashboard_url || 'http://localhost:8788/';
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+      showNotice(patCard, 'Could not load saved settings: ' + chrome.runtime.lastError.message, 'error');
+      return;
+    }
+    var data = r || {};
+    if (Array.isArray(data.ctfm_patterns)) pat.value = data.ctfm_patterns.join('\n');
+    dash.value = data.ctfm_dashboard_url || 'http://localhost:8788/';
   });
-  document.getElementById('save').onclick = function () {
+
+  saveBtn.onclick = function () {
+    clearNotice(patCard);
+    if (savedMsg) savedMsg.textContent = '';
     var arr = pat.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
     for (var i = 0; i < arr.length; i++) {
       try {
         new RegExp(arr[i], 'gi');
       } catch (e) {
-        alert('Invalid regex: ' + arr[i] + '\n' + e.message);
+        showNotice(patCard, 'Invalid regex "' + arr[i] + '": ' + e.message, 'error');
         return;
       }
       if (window.CTFCore && CTFCore.isSafeFlagRegex && !CTFCore.isSafeFlagRegex(arr[i])) {
-        alert('Regex rejected — invalid or could cause a hang (nested quantified groups like (a+)+). Simplify: ' + arr[i]);
+        showNotice(patCard, 'Regex rejected — invalid or could cause a hang (nested quantified groups like (a+)+). Simplify: ' + arr[i], 'warning');
         return;
       }
     }
     chrome.storage.local.set({ ctfm_patterns: arr }, function () {
-      var m = document.getElementById('savedMsg');
-      m.textContent = 'Saved!';
-      setTimeout(function () { m.textContent = ''; }, 1500);
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+        showNotice(patCard, 'Could not save patterns: ' + chrome.runtime.lastError.message, 'error');
+        return;
+      }
+      if (savedMsg) {
+        savedMsg.textContent = 'Saved!';
+        setTimeout(function () { savedMsg.textContent = ''; }, 1500);
+      }
+      showNotice(patCard, 'Saved ' + arr.length + ' custom flag pattern(s).', 'success', 2500);
     });
   };
-  document.getElementById('saveDash').onclick = function () {
+
+  saveDashBtn.onclick = function () {
+    clearNotice(dashCard);
+    if (savedDash) savedDash.textContent = '';
     var okUrl = safeDashboardUrl(dash.value);
     if (!okUrl) {
-      alert('Dashboard URL must start with http:// or https://');
+      showNotice(dashCard, 'Dashboard URL must start with http:// or https://', 'error');
       return;
     }
     chrome.storage.local.set({ ctfm_dashboard_url: okUrl }, function () {
-      var m = document.getElementById('savedDash');
-      m.textContent = 'Saved!';
-      setTimeout(function () { m.textContent = ''; }, 1500);
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+        showNotice(dashCard, 'Could not save Dashboard URL: ' + chrome.runtime.lastError.message, 'error');
+        return;
+      }
+      if (savedDash) {
+        savedDash.textContent = 'Saved!';
+        setTimeout(function () { savedDash.textContent = ''; }, 1500);
+      }
+      showNotice(dashCard, 'Dashboard URL saved.', 'success', 2500);
     });
   };
 });

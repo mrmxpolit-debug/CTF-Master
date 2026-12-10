@@ -95,13 +95,255 @@ ok('toolkit.js references C.flagScan', toolkitJs.includes('C.flagScan'));
 ok('toolkit.js references P for payloads', toolkitJs.includes('Object.keys(P)'));
 ok('toolkit.js references C.DEFAULT_FLAG_PATTERNS', toolkitJs.includes('C.DEFAULT_FLAG_PATTERNS'));
 
-/* 9. Options page uses CTFCore.isSafeFlagRegex */
+/* 9. Options page uses CTFCore.isSafeFlagRegex and has zero native alert/confirm/prompt */
 var optionsJs = fs.readFileSync(path.join(__dirname, '../extension/js/options.js'), 'utf8');
 ok('options.js uses CTFCore.isSafeFlagRegex', optionsJs.includes('CTFCore.isSafeFlagRegex'));
+ok('options.js has no native alert/confirm/prompt', !/\b(alert|confirm|prompt)\s*\(/.test(optionsJs));
+ok('toolkit.js has no native alert/confirm/prompt', !/\b(alert|confirm|prompt)\s*\(/.test(toolkitJs));
 
 /* 10. Background service worker loads without shared dependencies */
 var backgroundJs = fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8');
 ok('background.js has no shared requires', !backgroundJs.includes('require(') && !backgroundJs.includes('../shared/'));
 
-console.log('\n' + pass + ' passed, ' + fail + ' failed');
-process.exit(fail ? 1 : 0);
+/* 11. Simulate extension/js/options.js non-blocking .flash notifications */
+(function testOptionsNotifications() {
+  function MiniEl(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.style = {};
+    this.attributes = {};
+    this.className = '';
+    this.id = '';
+    this._innerHTML = '';
+    this._text = '';
+    this.value = '';
+    this.onclick = null;
+    this.parentNode = null;
+  }
+  Object.defineProperty(MiniEl.prototype, 'innerHTML', {
+    get: function () { return this._innerHTML; },
+    set: function (v) { this._innerHTML = String(v); if (v === '') this.children = []; }
+  });
+  Object.defineProperty(MiniEl.prototype, 'textContent', {
+    get: function () { return this._text; },
+    set: function (v) { this._text = String(v); }
+  });
+  MiniEl.prototype.setAttribute = function (k, v) { this.attributes[k] = String(v); };
+  MiniEl.prototype.getAttribute = function (k) { return this.attributes[k] || null; };
+  MiniEl.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+  MiniEl.prototype.removeChild = function (c) { this.children = this.children.filter(function (x) { return x !== c; }); c.parentNode = null; };
+  MiniEl.prototype.querySelector = function (sel) {
+    var wantClass = sel.startsWith('.') ? sel.slice(1) : null;
+    var wantId = sel.startsWith('#') ? sel.slice(1) : null;
+    var wantTag = (!wantClass && !wantId) ? sel.toUpperCase() : null;
+    for (var i = 0; i < this.children.length; i++) {
+      var c = this.children[i];
+      if (wantId && c.id === wantId) return c;
+      if (wantClass && c.className.split(/\s+/).indexOf(wantClass) >= 0) return c;
+      if (wantTag && c.tagName === wantTag) return c;
+      var nested = c.querySelector(sel);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  MiniEl.prototype.querySelectorAll = function (sel) {
+    var wantClass = sel.startsWith('.') ? sel.slice(1) : null;
+    var out = [];
+    for (var i = 0; i < this.children.length; i++) {
+      var c = this.children[i];
+      if (wantClass && c.className.split(/\s+/).indexOf(wantClass) >= 0) out.push(c);
+      out = out.concat(c.querySelectorAll(sel));
+    }
+    return out;
+  };
+
+  var body = new MiniEl('body');
+  var patCard = new MiniEl('div'); patCard.className = 'card';
+  var patternsEl = new MiniEl('textarea'); patternsEl.id = 'patterns';
+  var saveBtn = new MiniEl('button'); saveBtn.id = 'save';
+  var savedMsg = new MiniEl('span'); savedMsg.id = 'savedMsg';
+  patCard.appendChild(patternsEl); patCard.appendChild(saveBtn); patCard.appendChild(savedMsg);
+
+  var dashCard = new MiniEl('div'); dashCard.className = 'card';
+  var dashUrlEl = new MiniEl('input'); dashUrlEl.id = 'dashUrl';
+  var saveDashBtn = new MiniEl('button'); saveDashBtn.id = 'saveDash';
+  var savedDash = new MiniEl('span'); savedDash.id = 'savedDash';
+  dashCard.appendChild(dashUrlEl); dashCard.appendChild(saveDashBtn); dashCard.appendChild(savedDash);
+  body.appendChild(patCard); body.appendChild(dashCard);
+
+  var domListeners = {};
+  var storageData = {};
+  var origWindow = global.window;
+  var origDoc = global.document;
+  var origChrome = global.chrome;
+  var origAlert = global.alert;
+
+  var nativeAlertCalled = 0;
+  global.alert = function () { nativeAlertCalled++; };
+  global.window = global;
+  global.document = {
+    body: body,
+    createElement: function (t) { return new MiniEl(t); },
+    getElementById: function (id) { return body.querySelector('#' + id); },
+    addEventListener: function (ev, fn) { if (!domListeners[ev]) domListeners[ev] = []; domListeners[ev].push(fn); }
+  };
+  global.chrome = {
+    runtime: {},
+    storage: {
+      local: {
+        get: function (keys, cb) { cb(Object.assign({}, storageData)); },
+        set: function (obj, cb) { Object.assign(storageData, obj); if (cb) cb(); }
+      }
+    }
+  };
+
+  require('../extension/js/options.js');
+  (domListeners.DOMContentLoaded || []).forEach(function (fn) { fn(); });
+
+  // Invalid regex notice + dismiss control
+  patternsEl.value = '[unclosed';
+  saveBtn.onclick();
+  var errFlash = patCard.querySelector('.flash');
+  ok('options invalid regex renders inline .flash.error alert with assertive aria-live', !!errFlash && errFlash.className.indexOf('error') >= 0 && errFlash.getAttribute('role') === 'alert' && errFlash.getAttribute('aria-live') === 'assertive' && errFlash.getAttribute('aria-atomic') === 'true');
+  var errDismiss = errFlash && errFlash.querySelector('.btn');
+  if (errDismiss && errDismiss.onclick) errDismiss.onclick();
+  ok('options dismiss control removes inline .flash notice', patCard.querySelector('.flash') === null);
+  ok('options invalid regex does not call native alert', nativeAlertCalled === 0);
+
+  // ReDoS regex notice
+  patternsEl.value = '(a+)+';
+  saveBtn.onclick();
+  var warnFlash = patCard.querySelector('.flash');
+  ok('options ReDoS regex renders inline .flash.warning alert', !!warnFlash && warnFlash.className.indexOf('warning') >= 0 && warnFlash.getAttribute('role') === 'alert' && warnFlash.getAttribute('aria-live') === 'assertive');
+
+  // Valid regex save clears error and saves
+  patternsEl.value = 'MYCTF\\{[^}]+\\}';
+  saveBtn.onclick();
+  var okFlash = patCard.querySelector('.flash');
+  ok('options valid regex saves and renders polite .flash.success', Array.isArray(storageData.ctfm_patterns) && storageData.ctfm_patterns.length === 1 && !!okFlash && okFlash.className.indexOf('success') >= 0 && okFlash.getAttribute('role') === 'status' && okFlash.getAttribute('aria-live') === 'polite');
+
+  // Invalid dashboard URL notice
+  dashUrlEl.value = 'javascript:alert(1)';
+  saveDashBtn.onclick();
+  var dashErr = dashCard.querySelector('.flash');
+  ok('options invalid Dashboard URL renders .flash.error', !!dashErr && dashErr.className.indexOf('error') >= 0);
+
+  // Valid dashboard URL saves
+  dashUrlEl.value = 'http://localhost:3000/dashboard/index.html';
+  saveDashBtn.onclick();
+  var dashOk = dashCard.querySelector('.flash');
+  ok('options valid Dashboard URL saves and renders .flash.success', storageData.ctfm_dashboard_url === 'http://localhost:3000/dashboard/index.html' && !!dashOk && dashOk.className.indexOf('success') >= 0);
+  ok('options notices never invoke native alert()', nativeAlertCalled === 0);
+
+  /* 12. Simulate extension/js/toolkit.js inline analysis toggles without alert() */
+  require('../extension/js/shared/ctf-solver.js');
+  require('../extension/js/shared/ctf-challenge-solver.js');
+  require('../extension/js/toolkit.js');
+
+  function makeTkNode(tag) {
+    var n = new MiniEl(tag);
+    n.files = [];
+    Object.defineProperty(n, 'innerHTML', {
+      configurable: true,
+      get: function () { return this._innerHTML; },
+      set: function (v) {
+        this._innerHTML = String(v);
+        if (v === '') { this.children = []; this._text = ''; }
+        else if (this._innerHTML.indexOf('<code class="breakall">') >= 0) {
+          var c = makeTkNode('code'); c.className = 'breakall';
+          var sp = makeTkNode('span'); sp.className = 'muted';
+          this.children = [c, sp];
+        } else if (this._innerHTML.indexOf('<') === -1) { this._text = this._innerHTML; }
+      }
+    });
+    return n;
+  }
+  var tkRoot = makeTkNode('div');
+  var tkTabs = makeTkNode('div'); tkTabs.id = 'tkTabs';
+  var tkBody = makeTkNode('div'); tkBody.id = 'tkBody';
+  Object.defineProperty(tkRoot, 'innerHTML', {
+    configurable: true,
+    get: function () { return this._innerHTML; },
+    set: function (v) {
+      this._innerHTML = String(v);
+      this.children = [tkTabs, tkBody];
+    }
+  });
+  global.document.createElement = function (t) { return makeTkNode(t); };
+
+  return (async function () {
+    if (typeof global.initToolkit === 'function') {
+      global.initToolkit(tkRoot, { initialText: 'ZmxhZ3t0ZXN0X3Rvb2xraXR9' });
+      ok('toolkit sets ARIA tablist and tabpanel roles', tkTabs.getAttribute('role') === 'tablist' && tkBody.getAttribute('role') === 'tabpanel');
+
+      // Question Solver tab -> Show Analysis inline toggle
+      var qTabBtn = tkTabs.children.find(function (b) { return b.textContent === 'Question Solver'; });
+      if (qTabBtn && qTabBtn.onclick) qTabBtn.onclick();
+      var selectedTabs = tkTabs.children.filter(function (b) { return b.getAttribute('aria-selected') === 'true'; });
+      ok('toolkit tab selection updates aria-selected on active tab', selectedTabs.length === 1 && selectedTabs[0].textContent === 'Question Solver');
+      var qArt = tkBody.querySelector('#qsArtifact');
+      if (qArt) qArt.value = 'ZmxhZ3txdWVzdGlvbl90ZXN0fQ==';
+      var qSolveBtn = tkBody.querySelectorAll('.btn').find(function (b) { return b.textContent === 'Solve Question'; });
+      ok('toolkit Question Solver tab renders Solve Question button', !!qSolveBtn);
+      if (qSolveBtn && qSolveBtn.onclick) {
+        qSolveBtn.onclick();
+        await new Promise(function (r) { setTimeout(r, 25); });
+        var qShowBtn = tkBody.querySelectorAll('.btn').find(function (b) { return b.textContent === 'Show Analysis'; });
+        ok('Question Solver renders Show Analysis button', !!qShowBtn);
+        if (qShowBtn) {
+          qShowBtn.onclick();
+          ok('Question Solver Show Analysis opens inline JSON pre without alert()', nativeAlertCalled === 0 && qShowBtn.getAttribute('aria-expanded') === 'true' && qShowBtn.textContent === 'Hide Analysis' && !!tkBody.querySelector('.out'));
+          var cpJsonBtn = tkBody.querySelectorAll('.btn').find(function (b) { return b.textContent === 'Copy JSON'; });
+          ok('inline JSON analysis card includes Copy JSON button', !!cpJsonBtn);
+          if (cpJsonBtn) {
+            var origNav = global.navigator;
+            try {
+              Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText: function () { return Promise.reject(new Error('Clipboard denied')); } } }, configurable: true });
+            } catch (e) {}
+            cpJsonBtn.onclick();
+            await new Promise(function (r) { setTimeout(r, 15); });
+            ok('Copy JSON surfaces Failed cleanly when clipboard rejects', cpJsonBtn.textContent === 'Failed');
+            try {
+              Object.defineProperty(global, 'navigator', { value: origNav, configurable: true });
+            } catch (e) {}
+          }
+          qShowBtn.onclick();
+          ok('Question Solver Hide Analysis collapses inline JSON cleanly', qShowBtn.getAttribute('aria-expanded') === 'false' && qShowBtn.textContent === 'Show Analysis');
+        }
+      }
+
+      // Challenge tab -> Show Full Analysis inline toggle
+      var cTabBtn = tkTabs.children.find(function (b) { return b.textContent === 'Challenge'; });
+      if (cTabBtn && cTabBtn.onclick) cTabBtn.onclick();
+      var chalArt = tkBody.querySelector('#chalArtifact');
+      if (chalArt) chalArt.value = 'ZmxhZ3t0ZXN0X3Rvb2xraXR9';
+      var analyzeBtn = tkBody.querySelectorAll('.btn').find(function (b) { return b.textContent === 'Analyze Challenge'; });
+      ok('toolkit Challenge tab renders Analyze Challenge button', !!analyzeBtn);
+      if (analyzeBtn && analyzeBtn.onclick) {
+        analyzeBtn.onclick();
+        await new Promise(function (r) { setTimeout(r, 25); });
+        var showFullBtn = tkBody.querySelectorAll('.btn').find(function (b) { return b.textContent === 'Show Full Analysis'; });
+        ok('toolkit Challenge analysis renders Show Full Analysis button', !!showFullBtn);
+        if (showFullBtn) {
+          showFullBtn.onclick();
+          var preOut = tkBody.querySelector('.out');
+          var expanded = showFullBtn.getAttribute('aria-expanded');
+          ok('Show Full Analysis opens inline JSON pre without native alert()', nativeAlertCalled === 0 && expanded === 'true' && showFullBtn.textContent === 'Hide Full Analysis' && !!preOut);
+          showFullBtn.onclick();
+          ok('Hide Full Analysis collapses inline JSON cleanly', showFullBtn.getAttribute('aria-expanded') === 'false' && showFullBtn.textContent === 'Show Full Analysis');
+        }
+      }
+    }
+
+    global.window = origWindow;
+    global.document = origDoc;
+    global.chrome = origChrome;
+    global.alert = origAlert;
+  })();
+})().then(function () {
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+}).catch(function (e) {
+  console.error(e);
+  process.exit(1);
+});

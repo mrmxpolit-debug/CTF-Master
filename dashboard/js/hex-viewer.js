@@ -77,13 +77,18 @@
 
     function load(file) {
       if (file.size > MAX_FILE_BYTES) {
-        alert('File is larger than the in-browser limit (' + (MAX_FILE_BYTES / 1048576).toFixed(0) + ' MB) the hex viewer will read. Use the Forensics tools or a local tool for larger files.');
+        var limitMsg = 'File is larger than the in-browser limit (' + (MAX_FILE_BYTES / 1048576).toFixed(0) + ' MB) the hex viewer will read. Use the Forensics tools or a local tool for larger files.';
+        if (UI.showWarning) UI.showWarning(limitMsg);
         return;
       }
       dz.style.display = 'none';
       controls.style.display = '';
       var rd = new FileReader();
-      rd.onerror = function () { alert('Could not read file.'); dz.style.display = ''; controls.style.display = 'none'; };
+      rd.onerror = function () {
+        if (UI.showError) UI.showError('Could not read file.');
+        dz.style.display = '';
+        controls.style.display = 'none';
+      };
       rd.onload = function () {
         state.bytes = new Uint8Array(rd.result);
         state.fileName = file.name;

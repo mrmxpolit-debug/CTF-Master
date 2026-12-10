@@ -63,12 +63,18 @@
           row.querySelector('b').textContent = f.type;
           var cutBtn = UI.el('button', 'btn btn-xs', 'Extract from offset');
           cutBtn.onclick = function () {
-            var slice = bytes.slice(f.offset);
-            var blob = new Blob([slice]);
-            var a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = file.name.replace(/[^\w.-]/g, '_') + '_from_' + f.offset + '.bin';
-            a.click();
+            try {
+              var slice = bytes.slice(f.offset);
+              var blob = new Blob([slice]);
+              var fileName = file.name.replace(/[^\w.-]/g, '_') + '_from_' + f.offset + '.bin';
+              var res = (UI && typeof UI.downloadBlob === 'function')
+                ? UI.downloadBlob(blob, fileName)
+                : { ok: false, message: 'Download helper unavailable.' };
+              if (res.ok && UI.showSuccess) UI.showSuccess('Extracted ' + slice.length + ' byte(s) to ' + fileName);
+              else if (!res.ok && res.message && UI && UI.showError && typeof UI.downloadBlob !== 'function') UI.showError(res.message);
+            } catch (e) {
+              if (UI && UI.showError) UI.showError('Could not extract embedded bytes: ' + (e && e.message ? e.message : 'unknown error'));
+            }
           };
           row.appendChild(cutBtn);
           ec.appendChild(row);

@@ -1,0 +1,5 @@
+{
+  "name": "CTF Master — Dashboard",
+  "description": "A local-first CTF solving toolkit with challenge tracker, smart analyzer, decoder labs, hex viewer, forensics tools, and guided playbooks.",
+  "requestFramePermissions": []
+}

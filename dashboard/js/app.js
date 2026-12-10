@@ -42,6 +42,346 @@ var UI = {
     s.appendChild(UI.el('h3', '', title));
     parent.appendChild(s);
     return s;
+  },
+
+  /* ---------- iframe-safe notifications & dialogs ---------- */
+  _ensureToastRegion: function () {
+    var existing = document.getElementById ? document.getElementById('toastRegion') : null;
+    if (existing) return existing;
+    var host = document.body || document.getElementById('main');
+    if (!host) return null;
+    var region = UI.el('div', 'toast-region');
+    region.id = 'toastRegion';
+    if (region.setAttribute) {
+      region.setAttribute('role', 'region');
+      region.setAttribute('aria-label', 'Notifications');
+    }
+    host.appendChild(region);
+    return region;
+  },
+
+  dismissNotification: function (el) {
+    if (!el) return;
+    if (el._timerId) { clearTimeout(el._timerId); el._timerId = null; }
+    if (el.parentNode) el.parentNode.removeChild(el);
+  },
+
+  showToast: function (message, type, opts) {
+    var kind = (type === 'success' || type === 'error' || type === 'warning' || type === 'info') ? type : 'info';
+    opts = opts || {};
+    var region = UI._ensureToastRegion();
+    if (!region) return null;
+
+    var labels = { success: 'Success', error: 'Error', warning: 'Warning', info: 'Notice' };
+    var isUrgent = (kind === 'error' || kind === 'warning');
+    var toast = UI.el('div', 'toast toast-' + kind);
+    if (toast.setAttribute) {
+      toast.setAttribute('role', isUrgent ? 'alert' : 'status');
+      toast.setAttribute('aria-live', isUrgent ? 'assertive' : 'polite');
+      toast.setAttribute('aria-atomic', 'true');
+    }
+
+    var body = UI.el('div', 'toast-body');
+    var tag = UI.el('span', 'toast-kind');
+    tag.textContent = labels[kind];
+    var msgEl = UI.el('div', 'toast-msg');
+    msgEl.textContent = String(message == null ? '' : message);
+    body.appendChild(tag);
+    body.appendChild(msgEl);
+
+    var closeBtn = UI.el('button', 'toast-close');
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'Dismiss';
+    if (closeBtn.setAttribute) closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.onclick = function () { UI.dismissNotification(toast); };
+
+    toast.appendChild(body);
+    toast.appendChild(closeBtn);
+    region.appendChild(toast);
+
+    var defaultDur = kind === 'error' ? 0 : (kind === 'warning' ? 8000 : 4500);
+    var duration = typeof opts.duration === 'number' ? opts.duration : defaultDur;
+    if (duration > 0) {
+      toast._timerId = setTimeout(function () { UI.dismissNotification(toast); }, duration);
+    }
+    return toast;
+  },
+
+  showSuccess: function (message, opts) { return UI.showToast(message, 'success', opts); },
+  showError: function (message, opts) { return UI.showToast(message, 'error', opts); },
+  showWarning: function (message, opts) { return UI.showToast(message, 'warning', opts); },
+
+  _activeModal: null,
+
+  _getFocusableElements: function (container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    var selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    var raw = container.querySelectorAll(selector) || [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var el = raw[i];
+      if (!el || el.disabled || el.hidden) continue;
+      if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') continue;
+      if (el.getAttribute && el.getAttribute('tabindex') === '-1') continue;
+      if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) continue;
+      if (out.indexOf(el) === -1) out.push(el);
+    }
+    return out;
+  },
+
+  downloadBlob: function (blob, fileName, opts) {
+    opts = opts || {};
+    if (!blob || typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      var unsupportedMsg = 'File downloads are not supported in this environment.';
+      if (!opts.silent && UI.showError) UI.showError(unsupportedMsg);
+      return { ok: false, fileName: String(fileName || ''), message: unsupportedMsg };
+    }
+    var url = null;
+    var anchor = null;
+    var revokeDelay = (typeof opts.revokeDelayMs === 'number' && opts.revokeDelayMs >= 0) ? opts.revokeDelayMs : 1500;
+    try {
+      url = URL.createObjectURL(blob);
+      anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = String(fileName || 'download');
+      if (anchor.style) anchor.style.display = 'none';
+      if (document.body && typeof document.body.appendChild === 'function') {
+        document.body.appendChild(anchor);
+      }
+      if (typeof anchor.click === 'function') {
+        anchor.click();
+      }
+      setTimeout(function () {
+        try {
+          if (anchor && anchor.parentNode) anchor.parentNode.removeChild(anchor);
+        } catch (e) {}
+        try {
+          if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+        } catch (e) {}
+      }, revokeDelay);
+      return { ok: true, fileName: anchor.download, url: url };
+    } catch (e) {
+      try {
+        if (anchor && anchor.parentNode) anchor.parentNode.removeChild(anchor);
+      } catch (e2) {}
+      try {
+        if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      } catch (e3) {}
+      var errMsg = 'Download failed' + (e && e.message ? ': ' + e.message : '.');
+      if (!opts.silent && UI.showError) UI.showError(errMsg);
+      return { ok: false, fileName: String(fileName || ''), message: errMsg, error: e };
+    }
+  },
+
+  showModal: function (opts) {
+    opts = opts || {};
+    var host = document.body || document.getElementById('main');
+    if (!host) return { close: function () {} };
+
+    var prevModal = UI._activeModal || null;
+    var triggerEl = prevModal ? prevModal.triggerEl : ((document && document.activeElement) ? document.activeElement : null);
+    var preservedAppState = prevModal ? prevModal.appState : null;
+    if (prevModal && typeof prevModal.dispose === 'function') {
+      prevModal.dispose(false);
+    }
+
+    var prevOverlay = document.getElementById ? document.getElementById('modalOverlay') : null;
+    if (prevOverlay && prevOverlay.parentNode) prevOverlay.parentNode.removeChild(prevOverlay);
+
+    var appEl = document.getElementById ? document.getElementById('app') : null;
+    var appState = preservedAppState;
+    if (!appState && appEl) {
+      var hadAriaHidden = appEl.hasAttribute
+        ? appEl.hasAttribute('aria-hidden')
+        : Boolean(appEl.attributes && Object.prototype.hasOwnProperty.call(appEl.attributes, 'aria-hidden'));
+      var prevAriaHidden = appEl.getAttribute
+        ? appEl.getAttribute('aria-hidden')
+        : (appEl.attributes ? appEl.attributes['aria-hidden'] : null);
+      appState = {
+        el: appEl,
+        hadAriaHidden: hadAriaHidden,
+        prevAriaHidden: prevAriaHidden,
+        prevInert: Boolean(appEl.inert)
+      };
+      if (appEl.setAttribute) appEl.setAttribute('aria-hidden', 'true');
+      try { appEl.inert = true; } catch (e) {}
+    }
+
+    var backdrop = UI.el('div', 'modal-backdrop');
+    backdrop.id = 'modalOverlay';
+    var dialog = UI.el('div', 'modal-dialog' + (opts.wide ? ' modal-wide' : ''));
+    var titleText = opts.title != null ? String(opts.title).trim() : '';
+    var dialogRole = opts.role === 'alertdialog' ? 'alertdialog' : 'dialog';
+    if (dialog.setAttribute) {
+      dialog.setAttribute('role', dialogRole);
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('tabindex', '-1');
+      if (opts.describedBy) {
+        dialog.setAttribute('aria-describedby', String(opts.describedBy));
+      }
+    }
+
+    if (titleText) {
+      var head = UI.el('div', 'modal-head');
+      var titleEl = UI.el('h2', 'modal-title');
+      titleEl.id = 'modalDialogTitle';
+      titleEl.textContent = titleText;
+      if (dialog.setAttribute) dialog.setAttribute('aria-labelledby', titleEl.id);
+      head.appendChild(titleEl);
+      dialog.appendChild(head);
+    } else if (dialog.setAttribute) {
+      dialog.setAttribute('aria-label', String(opts.ariaLabel || 'Dialog'));
+    }
+
+    var body = UI.el('div', 'modal-body');
+    if (opts.content) body.appendChild(opts.content);
+    dialog.appendChild(body);
+    backdrop.appendChild(dialog);
+    host.appendChild(backdrop);
+
+    var closed = false;
+    function onKeyDown(e) {
+      if (!e || closed) return;
+      if (e.key === 'Escape') {
+        if (opts.dismissible === false) return;
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key === 'Tab') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        var focusables = UI._getFocusableElements(dialog);
+        if (!focusables.length) {
+          if (typeof dialog.focus === 'function') { try { dialog.focus(); } catch (err) {} }
+          return;
+        }
+        var active = document.activeElement;
+        var idx = focusables.indexOf(active);
+        var nextIdx = e.shiftKey
+          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+          : (idx === -1 || idx >= focusables.length - 1 ? 0 : idx + 1);
+        var nextEl = focusables[nextIdx];
+        if (nextEl && typeof nextEl.focus === 'function') {
+          try { nextEl.focus(); } catch (err2) {}
+        }
+      }
+    }
+    function onFocusIn(e) {
+      if (closed || !e || !e.target) return;
+      if (e.target === dialog || (dialog.contains && dialog.contains(e.target))) return;
+      var toastRegion = document.getElementById ? document.getElementById('toastRegion') : null;
+      if (toastRegion && (e.target === toastRegion || (toastRegion.contains && toastRegion.contains(e.target)))) return;
+      var focusables = UI._getFocusableElements(dialog);
+      var target = focusables[0] || dialog;
+      if (target && typeof target.focus === 'function') {
+        try { target.focus(); } catch (err) {}
+      }
+    }
+    function dispose(restore) {
+      if (closed) return;
+      closed = true;
+      if (UI._activeModal && UI._activeModal.backdrop === backdrop) {
+        UI._activeModal = null;
+      }
+      if (document.removeEventListener) {
+        document.removeEventListener('keydown', onKeyDown);
+        document.removeEventListener('focusin', onFocusIn);
+      }
+      if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+      if (restore && appState && appState.el) {
+        var stEl = appState.el;
+        try { stEl.inert = appState.prevInert; } catch (e) {}
+        if (appState.hadAriaHidden && appState.prevAriaHidden != null) {
+          if (stEl.setAttribute) stEl.setAttribute('aria-hidden', appState.prevAriaHidden);
+        } else {
+          if (stEl.removeAttribute) stEl.removeAttribute('aria-hidden');
+          else if (stEl.attributes) delete stEl.attributes['aria-hidden'];
+        }
+      }
+      if (typeof opts.onClose === 'function') opts.onClose();
+      if (restore && triggerEl && typeof triggerEl.focus === 'function') {
+        var stillInDoc = !document.contains || !document.body || document.contains(triggerEl);
+        if (stillInDoc) {
+          try { triggerEl.focus(); } catch (e) {}
+        }
+      }
+    }
+    function close() { dispose(true); }
+
+    UI._activeModal = {
+      backdrop: backdrop,
+      dialog: dialog,
+      triggerEl: triggerEl,
+      appState: appState,
+      dispose: dispose,
+      close: close
+    };
+
+    backdrop.onclick = function (e) {
+      if (opts.dismissible === false) return;
+      if (e && e.target === backdrop) close();
+    };
+    if (document.addEventListener) {
+      document.addEventListener('keydown', onKeyDown);
+      document.addEventListener('focusin', onFocusIn);
+    }
+
+    var initialFocusables = UI._getFocusableElements(dialog);
+    var firstFocus = (opts.initialFocus && typeof opts.initialFocus.focus === 'function')
+      ? opts.initialFocus
+      : (initialFocusables[0] || dialog);
+    if (firstFocus && typeof firstFocus.focus === 'function') {
+      try { firstFocus.focus(); } catch (e) {}
+    }
+    return { close: close, backdrop: backdrop, dialog: dialog };
+  },
+
+  showConfirmDialog: function (opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish(val) {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      }
+
+      var content = UI.el('div', 'confirm-content');
+      var msgEl = UI.el('p', 'confirm-msg');
+      msgEl.id = 'modalDialogDesc';
+      msgEl.textContent = String(opts.message || 'Are you sure?');
+      content.appendChild(msgEl);
+
+      var actions = UI.el('div', 'btnrow confirm-actions');
+      var cancelBtn = UI.el('button', 'btn');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = String(opts.cancelLabel || 'Cancel');
+
+      var confirmBtn = UI.el('button', 'btn ' + (opts.danger ? 'danger' : 'primary'));
+      confirmBtn.type = 'button';
+      confirmBtn.textContent = String(opts.confirmLabel || 'Confirm');
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(confirmBtn);
+      content.appendChild(actions);
+
+      var modal = UI.showModal({
+        role: 'alertdialog',
+        title: String(opts.title || 'Confirm action'),
+        describedBy: msgEl.id,
+        content: content,
+        onClose: function () { finish(false); }
+      });
+
+      cancelBtn.onclick = function () {
+        finish(false);
+        modal.close();
+      };
+      confirmBtn.onclick = function () {
+        finish(true);
+        modal.close();
+      };
+    });
   }
 };
 window.UI = UI;
@@ -93,6 +433,9 @@ window.UI = UI;
       b.onclick = function () { location.hash = '#' + item.id; };
       nav.appendChild(b);
     });
+    if (window.CTFTimer && typeof window.CTFTimer.renderMiniWidget === 'function') {
+      window.CTFTimer.renderMiniWidget(nav);
+    }
   }
 
   function route() {
@@ -100,6 +443,10 @@ window.UI = UI;
     if (!Views[id]) id = 'home';
     buildNav(id);
     var main = document.getElementById('main');
+    if (main._ctfmWidgetUnsub) {
+      try { main._ctfmWidgetUnsub(); } catch (e) {}
+      main._ctfmWidgetUnsub = null;
+    }
     main.innerHTML = '';
     try { Views[id](main); }
     catch (e) {
@@ -129,6 +476,10 @@ window.UI = UI;
       cards.appendChild(st);
     });
     main.appendChild(cards);
+
+    if (window.CTFTimer && typeof window.CTFTimer.renderWidget === 'function') {
+      window.CTFTimer.renderWidget(main);
+    }
 
     // progress by difficulty
     var diffs = ['Easy', 'Medium', 'Hard', 'Master'];
@@ -211,8 +562,8 @@ window.UI = UI;
 
     function flashEl(btn, m) { var o = btn.textContent; btn.textContent = m; setTimeout(function () { btn.textContent = o; }, 1200); }
 
-    // --- filters ---
-    var filtCard = UI.section(main, 'Filter');
+    // --- filters & report export ---
+    var filtCard = UI.section(main, 'Filter & export');
     var fg = UI.el('div', 'grid3');
     var fq = document.createElement('input'); fq.type = 'search'; fq.placeholder = 'search title/event/flag/notes...';
     var fcat = document.createElement('select'); fcat.appendChild(new Option('all categories', '')); CATS.forEach(function (c) { fcat.appendChild(new Option(c, c)); });
@@ -222,6 +573,30 @@ window.UI = UI;
     fg.appendChild(UI.fld('Status', fstat));
     filtCard.appendChild(fg);
     [fq, fcat, fdiff, fstat].forEach(function (ctl) { ctl.oninput = renderTable; ctl.onchange = renderTable; });
+
+    if (window.CTFReport) {
+      var repRow = UI.el('div', 'btnrow report-toolbar');
+      repRow.appendChild(UI.el('span', 'muted', 'Solved writeup report:'));
+      var repPrev = UI.el('button', 'btn btn-xs', 'Preview report');
+      repPrev.type = 'button';
+      repPrev.onclick = function () { window.CTFReport.openReportModal(Store.data.challenges, { scope: 'solved' }); };
+      var repMd = UI.el('button', 'btn btn-xs', 'Download .md');
+      repMd.type = 'button';
+      repMd.onclick = function () {
+        var r = window.CTFReport.downloadMarkdown(Store.data.challenges, { scope: 'solved' });
+        if (r.ok) UI.showSuccess(r.message); else UI.showWarning(r.message);
+      };
+      var repPdf = UI.el('button', 'btn btn-xs primary', 'Export .pdf');
+      repPdf.type = 'button';
+      repPdf.onclick = function () {
+        var r = window.CTFReport.downloadPdf(Store.data.challenges, { scope: 'solved' });
+        if (r.ok) UI.showSuccess(r.message); else UI.showWarning(r.message);
+      };
+      repRow.appendChild(repPrev);
+      repRow.appendChild(repMd);
+      repRow.appendChild(repPdf);
+      filtCard.appendChild(repRow);
+    }
 
     // --- table ---
     var tableHolder = UI.el('div');
@@ -309,8 +684,19 @@ window.UI = UI;
         foot.appendChild(pbBtn);
       }
       var del = UI.el('button', 'btn danger btn-xs', 'Delete');
+      del.type = 'button';
       del.onclick = function () {
-        if (confirm('Delete "' + c.title + '"?')) { Store.removeChallenge(c.id); renderTable(); }
+        UI.showConfirmDialog({
+          title: 'Delete challenge',
+          message: 'Delete "' + c.title + '"? This action cannot be undone.',
+          confirmLabel: 'Delete',
+          danger: true
+        }).then(function (yes) {
+          if (!yes) return;
+          Store.removeChallenge(c.id);
+          renderTable();
+          UI.showSuccess('Deleted "' + c.title + '".');
+        });
       };
       foot.appendChild(del);
       card.appendChild(foot);
@@ -323,6 +709,31 @@ window.UI = UI;
   Views.settings = function (main) {
     main.appendChild(UI.el('h1', '', 'Settings & Data'));
 
+    if (window.CTFReport) {
+      var repCard = UI.section(main, 'Solved challenges report (Markdown / PDF)');
+      repCard.appendChild(UI.el('p', 'muted', 'Export solved challenges, flags, and notes as a formatted Markdown writeup or multi-page PDF report.'));
+      var rRep = UI.el('div', 'btnrow');
+      var prevBtn = UI.el('button', 'btn', 'Preview & configure...');
+      prevBtn.type = 'button';
+      prevBtn.onclick = function () { window.CTFReport.openReportModal(Store.data.challenges, { scope: 'solved' }); };
+      var mdBtn = UI.el('button', 'btn', 'Download .md');
+      mdBtn.type = 'button';
+      mdBtn.onclick = function () {
+        var r = window.CTFReport.downloadMarkdown(Store.data.challenges, { scope: 'solved' });
+        if (r.ok) UI.showSuccess(r.message); else UI.showWarning(r.message);
+      };
+      var pdfBtn = UI.el('button', 'btn primary', 'Download .pdf');
+      pdfBtn.type = 'button';
+      pdfBtn.onclick = function () {
+        var r = window.CTFReport.downloadPdf(Store.data.challenges, { scope: 'solved' });
+        if (r.ok) UI.showSuccess(r.message); else UI.showWarning(r.message);
+      };
+      rRep.appendChild(prevBtn);
+      rRep.appendChild(mdBtn);
+      rRep.appendChild(pdfBtn);
+      repCard.appendChild(rRep);
+    }
+
     var exp = UI.section(main, 'Export / import');
     var ta = document.createElement('textarea');
     ta.rows = 8; ta.readOnly = true; ta.value = Store.exportJSON();
@@ -330,40 +741,53 @@ window.UI = UI;
     var r1 = UI.el('div', 'btnrow');
     var cp = UI.copyBtn(function () { return Store.exportJSON(); }, 'Copy to clipboard');
     var dl = UI.el('button', 'btn', 'Download .json');
+    dl.type = 'button';
     dl.onclick = function () {
-      var blob = new Blob([Store.exportJSON()], { type: 'application/json' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'ctf-master-data-' + new Date().toISOString().slice(0, 10) + '.json';
-      a.click();
+      try {
+        var blob = new Blob([Store.exportJSON()], { type: 'application/json' });
+        var fileName = 'ctf-master-data-' + new Date().toISOString().slice(0, 10) + '.json';
+        var res = UI.downloadBlob(blob, fileName);
+        if (res.ok) UI.showSuccess('Exported backup to ' + fileName);
+      } catch (e) {
+        UI.showError('Could not prepare JSON export: ' + (e && e.message ? e.message : 'unknown error'));
+      }
     };
     var fi = document.createElement('input'); fi.type = 'file'; fi.accept = '.json,application/json'; fi.style.display = 'none';
     var imp = UI.el('button', 'btn', 'Import from file...');
+    imp.type = 'button';
     imp.onclick = function () { fi.click(); };
     fi.onchange = function () {
       var f = fi.files[0]; if (!f) return;
       fi.value = '';
       var rd = new FileReader();
+      rd.onerror = function () { UI.showError('Could not read the selected JSON file.'); };
       rd.onload = function () {
         var txt = rd.result;
         var preview;
         try { var p = JSON.parse(txt); preview = (p && p.challenges ? p.challenges.length : (p && p.data && p.data.challenges ? p.data.challenges.length : 0)); } catch (e) { preview = -1; }
         // Explicit confirmation before a destructive overwrite, plus backup guidance.
         var msg = 'Importing will REPLACE current challenges and notes.\n\n' +
-          (preview < 0 ? 'Warning: this does not look like a valid JSON export.' : 'The file contains ~' + preview + ' challenge record(s).\n') +
-          '\nTip: use Settings → Download .json first to back up current data.\n\nImport anyway?';
-        if (!confirm(msg)) return;
-        try {
-          var r = Store.importJSON(txt);
-          if (r.ok) {
-            alert(r.message);
-            location.reload();
-          } else {
-            alert('Import failed: ' + r.message);
+          (preview < 0 ? 'Warning: this does not look like a valid JSON export.' : 'The file contains ~' + preview + ' challenge record(s).') +
+          '\n\nTip: use Download .json first to back up current data.';
+        UI.showConfirmDialog({
+          title: 'Replace local data?',
+          message: msg,
+          confirmLabel: 'Import & replace',
+          danger: true
+        }).then(function (yes) {
+          if (!yes) return;
+          try {
+            var r = Store.importJSON(txt);
+            if (r.ok) {
+              UI.showSuccess(r.message);
+              route();
+            } else {
+              UI.showError('Import failed: ' + r.message);
+            }
+          } catch (e) {
+            UI.showError('Import error: ' + e.message);
           }
-        } catch (e) {
-          alert('Import error: ' + e.message);
-        }
+        });
       };
       rd.readAsText(f);
     };
@@ -377,24 +801,40 @@ window.UI = UI;
     pta.placeholder = 'MYCTF\\{[^}]+\\}';
     pat.appendChild(pta);
     var psave = UI.el('button', 'btn primary', 'Save patterns');
+    psave.type = 'button';
     psave.onclick = function () {
       var arr = pta.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
       for (var i = 0; i < arr.length; i++) {
-        try { new RegExp(arr[i]); } catch (e) { alert('Bad regex: ' + arr[i]); return; }
+        try { new RegExp(arr[i]); } catch (e) {
+          UI.showError('Invalid regex pattern: ' + arr[i]);
+          return;
+        }
         if (C.isSafeFlagRegex && !C.isSafeFlagRegex(arr[i])) {
-          alert('Regex rejected (invalid or could cause a hang / ReDoS): ' + arr[i] + '\nSimplify it — avoid nested quantified groups like (a+)+.');
+          UI.showWarning('Regex rejected (invalid or could cause a hang / ReDoS): ' + arr[i] + ' — simplify it and avoid nested quantified groups like (a+)+.');
           return;
         }
       }
       Store.setPatterns(arr);
       UI.flash(psave, 'Saved!');
+      UI.showSuccess('Saved ' + arr.length + ' flag pattern(s).');
     };
     pat.appendChild(psave);
 
     var wipe = UI.section(main, 'Danger zone', '');
     var wb = UI.el('button', 'btn danger', 'Wipe ALL local data');
+    wb.type = 'button';
     wb.onclick = function () {
-      if (confirm('Really delete every challenge, note and pattern?')) { Store.wipe(); location.hash = '#home'; }
+      UI.showConfirmDialog({
+        title: 'Wipe all local data',
+        message: 'Really delete every challenge, note, and custom pattern? This cannot be undone.',
+        confirmLabel: 'Wipe all data',
+        danger: true
+      }).then(function (yes) {
+        if (!yes) return;
+        Store.wipe();
+        location.hash = '#home';
+        UI.showSuccess('All local data cleared.');
+      });
     };
     wipe.appendChild(wb);
   };

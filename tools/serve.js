@@ -28,6 +28,7 @@ const HOST_DEFAULT = '127.0.0.1';
 const PORT = parsePort(process.env.PORT || DEFAULT_PORT);
 // LAN binding is deliberately opt-in via an explicit HOST variable.
 const HOST = process.env.HOST && String(process.env.HOST).trim() ? String(process.env.HOST).trim() : HOST_DEFAULT;
+const ALLOW_IFRAME = process.env.ALLOW_IFRAME === '1' || process.env.ALLOW_IFRAME === 'true';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -125,12 +126,14 @@ function isAllowedFile(filePath) {
   return rel.length === 1; // root-level files only (README.md, etc.)
 }
 
-const securityHeaders = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
-  'X-XSS-Protection': '0'
-};
+const securityHeaders = Object.assign(
+  {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-XSS-Protection': '0'
+  },
+  ALLOW_IFRAME ? {} : { 'X-Frame-Options': 'DENY' }
+);
 
 function redirect(res, location) {
   res.writeHead(302, Object.assign({ 'Location': location, 'Content-Length': '0', 'Connection': 'close' }, securityHeaders));
@@ -176,7 +179,8 @@ function serve(req, res) {
         'Cache-Control': 'no-store',
         'Content-Security-Policy':
           "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-          "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'" +
+          (ALLOW_IFRAME ? '' : "; frame-ancestors 'none'")
       },
       securityHeaders
     );
@@ -240,5 +244,6 @@ module.exports = {
   HOST_DEFAULT: HOST_DEFAULT,
   resolveSafePath: resolveSafePath,
   decodeUrlPath: decodeUrlPath,
-  isAllowedFile: isAllowedFile
+  isAllowedFile: isAllowedFile,
+  start: start
 };
