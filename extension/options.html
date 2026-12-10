@@ -9,7 +9,30 @@
   <header>
     <div class="brand"><span class="logo">{&nbsp;}</span><span>CTF <b>Master</b> — Settings</span></div>
   </header>
-  <main style="max-width:720px">
+  <main style="max-width:760px">
+    <div class="card" id="autoReaderCard">
+      <h3>Automatic Live Challenge Reader</h3>
+      <p class="muted">
+        When enabled, CTF Master watches supported or user-approved CTF tabs and imports visible challenge titles, descriptions, hints, flag formats, code blocks, and attachment links directly into your local Dashboard <code>#live</code> workspace.
+      </p>
+      <p class="muted">
+        <strong>Privacy &amp; Permissions:</strong> Uses MV3 <code>optional_host_permissions</code> so no arbitrary websites are accessed at install time. CTF Master never reads cookies, tokens, passwords, or private forms, never submits flags automatically, and never sends page text outside your browser.
+      </p>
+      <div class="lr-controls">
+        <div class="lr-toggles">
+          <label class="lr-check"><input type="checkbox" id="autoReadEnabled"> Enable automatic challenge reading</label>
+          <label class="lr-check"><input type="checkbox" id="autoReadPaused"> Pause automatic reading</label>
+          <label class="lr-check"><input type="checkbox" id="autoOpenDashboard"> Auto-populate Dashboard #live tab</label>
+        </div>
+        <button class="btn primary btn-sm" id="saveAutoReader">Save Reader Settings</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="newOriginInput" placeholder="https://ctf.c3ihub.org" style="flex:1;min-width:220px">
+        <button class="btn" id="grantOriginBtn" type="button">Approve CTF Site</button>
+      </div>
+      <div id="approvedOriginsList"></div>
+    </div>
+
     <div class="card">
       <h3>Extra flag patterns</h3>
       <p class="muted">One regex per line (case-insensitive). Example: <code>MYCTF\{[^}]+\}</code></p>
@@ -17,9 +40,10 @@
       <button class="btn primary" id="save">Save patterns</button>
       <span id="savedMsg" class="good"></span>
     </div>
+
     <div class="card">
       <h3>Dashboard URL</h3>
-      <p class="muted">Used by the "dashboard" link in the popup. Start the dashboard with start-dashboard.bat.</p>
+      <p class="muted">Used by the "dashboard" link in the popup and Live Challenge Reader. Start locally with npm run dev or start-dashboard.bat.</p>
       <input type="text" id="dashUrl" placeholder="http://localhost:8788/">
       <button class="btn primary" id="saveDash">Save URL</button>
       <span id="savedDash" class="good"></span>
@@ -30,6 +54,7 @@
   <script src="js/shared/payloads.js"></script>
   <script src="js/shared/magics.js"></script>
   <script src="js/shared/playbooks.js"></script>
+  <script src="js/live-reader.js"></script>
   <script src="js/options.js"></script>
 </body>
 </html>

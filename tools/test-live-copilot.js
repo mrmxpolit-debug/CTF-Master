@@ -137,5 +137,20 @@ ok('Attached PNG file analysis extracts DSCI flag as Evidence supported',
   fileRes.candidates.some((c) => c.value === 'DSCI{png_strings_hit}' && (c.status === 'Evidence supported' || c.status === 'Format checked'))
 );
 
+/* 8. V45 codeBlocks normalization, category cues & solver execution */
+const codeSecret = 'HCL{code_block_solved}';
+const codeB64 = Buffer.from(codeSecret, 'utf8').toString('base64');
+const codeBlockRes = Copilot.analyzeContext({
+  competition: 'HCL',
+  title: 'Code Block Decode',
+  description: 'Inspect the snippet below.',
+  flagFormat: 'HCL{...}',
+  codeBlocks: [codeB64, 'aes xor rsa cipher']
+});
+ok('normalizeContext preserves codeBlocks array', Array.isArray(codeBlockRes.context.codeBlocks) && codeBlockRes.context.codeBlocks.length === 2);
+ok('analyzeContext detects Cryptography from codeBlocks cues', codeBlockRes.category === 'Cryptography');
+ok('analyzeContext solves encoded flag inside codeBlocks', codeBlockRes.candidates.some((c) => c.value === codeSecret));
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed (live copilot tests)');
 process.exit(fail ? 1 : 0);
+

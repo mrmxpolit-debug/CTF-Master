@@ -24,6 +24,7 @@
         flagFormat: '',
         hints: [],
         files: [],
+        codeBlocks: [],
         artifact: '',
         target: '',
         sourceUrl: '',
@@ -36,6 +37,7 @@
       manualCandidates: [],
       statusOverrides: {},
       history: [],
+      lastImport: null,
       activeTechTab: 'outputs'
     };
   };
@@ -53,6 +55,7 @@
       if (Array.isArray(parsed.manualCandidates)) st.manualCandidates = parsed.manualCandidates.slice(0, 40);
       if (parsed.statusOverrides && typeof parsed.statusOverrides === 'object') st.statusOverrides = parsed.statusOverrides;
       if (Array.isArray(parsed.history)) st.history = parsed.history.slice(0, 60);
+      if (parsed.lastImport && typeof parsed.lastImport === 'object') st.lastImport = parsed.lastImport;
       if (typeof parsed.activeTechTab === 'string') st.activeTechTab = parsed.activeTechTab;
       return st;
     } catch (e) {
@@ -111,12 +114,23 @@
         state.context = imported.context;
         state.completedSteps = {};
         state.statusOverrides = {};
-        pushHistory(state, 'extension-import', 'Loaded visible challenge context for "' + (imported.context.title || 'Untitled') + '" from Live Page Reader.');
+        state.lastImport = {
+          mode: imported.context.importMode === 'auto' ? 'auto' : 'extension',
+          title: imported.context.title || 'Challenge',
+          competition: imported.context.competition || '',
+          extractedAt: imported.context.extractedAt || new Date().toISOString(),
+          codeBlocksCount: (imported.context.codeBlocks || []).length,
+          filesCount: (imported.context.files || []).length,
+          hintsCount: (imported.context.hints || []).length
+        };
+        pushHistory(state, 'extension-import', 'Loaded visible challenge context for "' + (imported.context.title || 'Untitled') + '" from Live Challenge Reader.');
         saveSession(state);
         if (typeof history !== 'undefined' && typeof history.replaceState === 'function') {
           try { history.replaceState(null, '', '#live'); } catch (e) {}
         }
-        if (UI.showSuccess) UI.showSuccess('Imported challenge context into Live Workspace.');
+        if (UI.showSuccess) {
+          UI.showSuccess((state.lastImport.mode === 'auto' ? 'Auto-imported "' : 'Imported "') + (imported.context.title || 'Challenge') + '" into Live Workspace.');
+        }
       } else if (UI.showWarning) {
         UI.showWarning(imported.error || 'Could not parse imported challenge context.');
       }
@@ -192,6 +206,25 @@
     topBtns.appendChild(clearBtn);
     topbar.appendChild(topBtns);
     main.appendChild(topbar);
+
+    var bannerSlot = UI.el('div');
+    bannerSlot.id = 'liveImportBannerSlot';
+    main.appendChild(bannerSlot);
+
+    var loadingBar = UI.el('div', 'live-loading-bar');
+    loadingBar.id = 'liveLoadingBar';
+    loadingBar.style.display = 'none';
+    if (loadingBar.setAttribute) loadingBar.setAttribute('role', 'status');
+    loadingBar.textContent = 'Analyzing local context and artifacts...';
+    main.appendChild(loadingBar);
+
+    var areaNav = UI.el('div', 'live-area-nav');
+    areaNav.id = 'liveAreaNav';
+    if (areaNav.setAttribute) {
+      areaNav.setAttribute('role', 'navigation');
+      areaNav.setAttribute('aria-label', 'Live Workspace sections');
+    }
+    main.appendChild(areaNav);
 
     var grid = UI.el('div', 'live-grid');
     var bottomWrap = UI.el('div', 'live-bottom');
@@ -309,8 +342,59 @@
     }
 
     function renderWorkspace() {
+      bannerSlot.innerHTML = '';
+      areaNav.innerHTML = '';
       grid.innerHTML = '';
       bottomWrap.innerHTML = '';
+
+      if (state.context && (state.context.extractedAt || state.lastImport)) {
+        var b = UI.el('div', 'live-import-banner');
+        b.id = 'liveImportBanner';
+        var leftMeta = UI.el('div');
+        var modeLbl = (state.lastImport && state.lastImport.mode === 'auto') ? 'Auto-imported from extension' : 'Imported challenge context';
+        var titleLbl = state.context.title || 'Untitled Challenge';
+        leftMeta.appendChild(UI.el('strong', '', UI.esc(modeLbl) + ': ' + UI.esc(titleLbl)));
+        var subParts = [];
+        if (state.context.competition) subParts.push(state.context.competition);
+        if (state.context.points) subParts.push(state.context.points + ' pts');
+        if ((state.context.files || []).length) subParts.push(state.context.files.length + ' file(s)');
+        if ((state.context.codeBlocks || []).length) subParts.push(state.context.codeBlocks.length + ' code block(s)');
+        if ((state.context.hints || []).length) subParts.push(state.context.hints.length + ' hint(s)');
+        if (state.context.extractedAt) subParts.push('Captured ' + String(state.context.extractedAt).slice(11, 19) + ' UTC');
+        var metaSpan = UI.el('div', 'live-import-meta', subParts.join(' · ') || 'Local copilot analysis ready');
+        leftMeta.appendChild(metaSpan);
+        b.appendChild(leftMeta);
+
+        if (state.context.sourceUrl) {
+          var srcSpan = UI.el('span', 'live-import-meta');
+          srcSpan.textContent = 'Source: ' + state.context.sourceUrl;
+          b.appendChild(srcSpan);
+        }
+        bannerSlot.appendChild(b);
+      }
+
+      var liveCands = getAllCandidates();
+      var copSteps = (analysis.strategy && analysis.strategy.steps) || [];
+      var copDone = copSteps.filter(function (s) { return !!state.completedSteps[s.id]; }).length;
+      var areaDefs = [
+        { targetId: 'liveContextPanel', title: '1. Challenge Context', stat: (state.context.title ? 'Loaded' : 'Empty') + ((state.fileAnalyses || []).length ? ' · ' + state.fileAnalyses.length + ' file' : '') },
+        { targetId: 'liveCopilotPanel', title: '2. Solving Copilot', stat: analysis.category + ' · ' + copDone + '/' + copSteps.length },
+        { targetId: 'liveEvidencePanel', title: '3. Evidence & Verification', stat: liveCands.length + ' cand · ' + analysis.evidence.length + ' ev' },
+        { targetId: 'liveTechnicalPanel', title: '4. Technical Workspace', stat: analysis.toolRuns.length + ' runs · ' + analysis.extractedStrings.length + ' str' }
+      ];
+      areaDefs.forEach(function (ad) {
+        var btn = UI.el('button', 'live-area-btn');
+        btn.type = 'button';
+        btn.appendChild(UI.el('span', 'live-area-title', ad.title));
+        btn.appendChild(UI.el('span', 'live-area-count', ad.stat));
+        btn.onclick = function () {
+          var el = document.getElementById(ad.targetId);
+          if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        };
+        areaNav.appendChild(btn);
+      });
 
       /* ================================================================
          1. LEFT PANEL — CHALLENGE CONTEXT
@@ -445,6 +529,8 @@
         var files = Array.prototype.slice.call(fileInput.files || []);
         fileInput.value = '';
         if (!files.length) return;
+        loadingBar.textContent = 'Reading ' + files.length + ' local challenge file(s)...';
+        loadingBar.style.display = 'flex';
         Promise.all(files.map(function (file) {
           return new Promise(function (resolve) {
             var reader = new FileReader();
@@ -456,6 +542,7 @@
             reader.readAsArrayBuffer(file);
           });
         })).then(function (summaries) {
+          loadingBar.style.display = 'none';
           summaries.filter(Boolean).forEach(function (sum) {
             state.fileAnalyses.push(sum);
           });
@@ -488,6 +575,30 @@
       ctxRow.appendChild(pasteBtn);
       fileSec.appendChild(ctxRow);
       left.appendChild(fileSec);
+
+      // Captured code blocks (from automatic or manual page reader)
+      if (ctx.codeBlocks && ctx.codeBlocks.length) {
+        var cbSec = UI.el('div', 'live-section');
+        cbSec.appendChild(UI.el('h3', '', 'Captured Code Blocks (' + ctx.codeBlocks.length + ')'));
+        ctx.codeBlocks.forEach(function (blk, idx) {
+          var wrap = UI.el('div', 'live-code-block');
+          var bar = UI.el('div', 'btnrow');
+          bar.style.margin = '0';
+          bar.appendChild(UI.el('span', 'muted', 'Snippet #' + (idx + 1)));
+          var useArtBtn = UI.el('button', 'btn btn-xs', 'Send to Artifact');
+          useArtBtn.type = 'button';
+          useArtBtn.onclick = function () {
+            state.context.artifact = blk;
+            reAnalyze('Loaded code snippet #' + (idx + 1) + ' into Artifact.');
+          };
+          bar.appendChild(useArtBtn);
+          bar.appendChild(UI.copyBtn(blk));
+          wrap.appendChild(bar);
+          wrap.appendChild(UI.pre(blk, '120px'));
+          cbSec.appendChild(wrap);
+        });
+        left.appendChild(cbSec);
+      }
 
       grid.appendChild(left);
 

@@ -2,6 +2,23 @@
 
 All notable changes to **CTF Master** are documented in this file.
 
+## Unreleased (V45: Automatic Live Challenge Reader + Cyber-Intelligence UI Upgrade)
+
+### Added
+- **Automatic Live Challenge Reader** (`extension/manifest.json`, `extension/background.js`, `extension/js/live-reader.js`, `extension/js/auto-observer.js`, `extension/js/popup.js`, `extension/options.html`, `extension/js/options.js`):
+  - Added user-consented `optional_host_permissions` (`https://*/*`, `http://*/*`) while preserving minimal install-time MV3 `permissions` (`contextMenus`, `activeTab`, `scripting`, `storage`) and zero permanent `host_permissions`.
+  - Added SPA route/modal mutation detection (`extension/js/auto-observer.js`) and bounded dynamic extraction (`MutationObserver` wait up to 1.5s) for supported CTF platforms (`CTFd`, `C3iHub`, `HCL`, `DSCI`, `PicoCTF`, `HackTheBox`, `TryHackMe`, `CyberTalents`, `Root-Me`, `CTFtime`, `OverTheWire`, `rCTF`) and user-approved sites.
+  - Added visible metadata + attachment + `<pre>`/`<code>` extraction (`codeBlocks`), sensitive URL token stripping, deterministic duplicate import prevention (`shouldSkipDuplicateImport`), automatic `#live?ctx=...` tab reuse/population, enable/pause toggles, per-site Approve/Revoke controls, and manual **Read This Page** + paste fallback.
+- **Live Workspace Discoverability & Code Block Support** (`dashboard/js/live-workspace.js`, `shared/ctf-live-copilot.js`):
+  - Added 4-area quick-status & jump navigation (`1. Challenge Context`, `2. Solving Copilot`, `3. Evidence & Verification`, `4. Technical Workspace`), explicit auto-import status banner, loading indicator during local file analysis, and captured `codeBlocks` snippet cards with one-click **Send to Artifact**.
+
+### Changed
+- **Cyber-Intelligence Dark Glass Redesign & Dark Native Inputs** (`dashboard/css/style.css`, `extension/css/popup.css`, `dashboard/js/app.js`):
+  - Enforced `color-scheme: dark` and explicit dark styling across `<select>`, `<option>`, `<optgroup>`, numeric/file inputs, placeholders, and scrollbars across both dashboard and extension surfaces.
+  - Upgraded the backdrop with subtle restrained ambient aura (`prefers-reduced-motion` guarded), electric cyan/violet/emerald accents, and synced Home category chart colors.
+- **Regression Coverage** (`tools/test-extension-runtime.js`, `tools/test-dashboard.js`, `tools/test-live-copilot.js`):
+  - Expanded automated coverage to `606` checks across `12` suites in parity between `npm test` and `tools/run-tests.bat`.
+
 ## Unreleased (Live CTF Solving Platform & Glassy Dashboard V44)
 
 ### Added

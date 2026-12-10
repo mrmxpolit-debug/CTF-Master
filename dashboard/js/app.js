@@ -463,9 +463,9 @@ window.UI = UI;
   window.CTFRouter = { start: function () { window.addEventListener('hashchange', route); route(); } };
 
   var CATEGORY_META = [
-    { name: 'Web', color: '#38bdf8' },
-    { name: 'Crypto', color: '#a78bfa' },
-    { name: 'Forensics', color: '#4ade80' },
+    { name: 'Web', color: '#22d3ee' },
+    { name: 'Crypto', color: '#818cf8' },
+    { name: 'Forensics', color: '#34d399' },
     { name: 'Reversing', color: '#fbbf24' },
     { name: 'Pwn', color: '#f87171' },
     { name: 'OSINT', color: '#60a5fa' },

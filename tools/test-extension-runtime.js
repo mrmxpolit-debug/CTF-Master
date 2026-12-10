@@ -344,52 +344,187 @@ ok('background.js has no shared requires', !backgroundJs.includes('require(') &&
   /* 13. Extension manifest minimal permissions & Live Page Reader checks */
   var manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../extension/manifest.json'), 'utf8'));
   var perms = manifest.permissions || [];
-  ok('manifest.json keeps minimal MV3 permissions only',
+  var optHosts = manifest.optional_host_permissions || [];
+  ok('manifest.json keeps minimal MV3 permissions and uses optional_host_permissions only',
     perms.length === 4 &&
     perms.indexOf('contextMenus') >= 0 &&
     perms.indexOf('activeTab') >= 0 &&
     perms.indexOf('scripting') >= 0 &&
     perms.indexOf('storage') >= 0 &&
-    !manifest.host_permissions
+    !manifest.host_permissions &&
+    optHosts.indexOf('https://*/*') >= 0 &&
+    optHosts.indexOf('http://*/*') >= 0
   );
 
   var popupHtml2 = fs.readFileSync(path.join(__dirname, '../extension/popup.html'), 'utf8');
   var popupJsSrc = fs.readFileSync(path.join(__dirname, '../extension/js/popup.js'), 'utf8');
   var liveReaderSrc = fs.readFileSync(path.join(__dirname, '../extension/js/live-reader.js'), 'utf8');
+  var autoObserverSrc = fs.readFileSync(path.join(__dirname, '../extension/js/auto-observer.js'), 'utf8');
+  var bgSrc = fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8');
   ok('popup.html loads js/live-reader.js', popupHtml2.includes('js/live-reader.js'));
   ok('popup.js and live-reader.js have zero native alert/confirm/prompt', !/\b(alert|confirm|prompt)\s*\(/.test(popupJsSrc) && !/\b(alert|confirm|prompt)\s*\(/.test(liveReaderSrc));
-  ok('live-reader.js never accesses document.cookie or localStorage', !/document\.cookie|localStorage|sessionStorage/.test(liveReaderSrc));
+  ok('live-reader.js and auto-observer.js never access document.cookie or storage or passwords',
+    !/document\.cookie|localStorage|sessionStorage|input\[type=["']?password/i.test(liveReaderSrc) &&
+    !/document\.cookie|localStorage|sessionStorage|input\[type=["']?password/i.test(autoObserverSrc)
+  );
+  ok('extension reader modules perform zero external network transmissions',
+    !/\b(fetch|XMLHttpRequest|WebSocket|navigator\.sendBeacon)\b/.test(liveReaderSrc) &&
+    !/\b(fetch|XMLHttpRequest|WebSocket|navigator\.sendBeacon)\b/.test(autoObserverSrc) &&
+    !/\b(fetch|XMLHttpRequest|WebSocket|navigator\.sendBeacon)\b/.test(bgSrc)
+  );
 
   require('../extension/js/live-reader.js');
   var LR = globalThis.CTFLiveReader;
-  ok('CTFLiveReader exports expected functions', !!LR && typeof LR.checkReadableUrl === 'function' && typeof LR.extractChallengeContextFromSnapshot === 'function' && typeof LR.buildDashboardLiveUrl === 'function');
+  ok('CTFLiveReader exports expected functions', !!LR && typeof LR.checkReadableUrl === 'function' && typeof LR.extractChallengeContextFromSnapshot === 'function' && typeof LR.buildDashboardLiveUrl === 'function' && typeof LR.detectSupportedPlatform === 'function' && typeof LR.shouldSkipDuplicateImport === 'function');
 
   ok('checkReadableUrl allows https challenge page', LR.checkReadableUrl('https://ctf.c3ihub.org/challenges#12').readable === true);
+  ok('checkReadableUrl excludes dashboard self-import when excludeDashboard=true', LR.checkReadableUrl('http://localhost:3000/dashboard/index.html#live', { excludeDashboard: true }).readable === false);
   ok('checkReadableUrl refuses chrome://settings', LR.checkReadableUrl('chrome://settings').readable === false);
   ok('checkReadableUrl refuses edge://flags', LR.checkReadableUrl('edge://flags').readable === false);
   ok('checkReadableUrl refuses about:blank', LR.checkReadableUrl('about:blank').readable === false);
   ok('checkReadableUrl refuses Chrome Web Store', LR.checkReadableUrl('https://chromewebstore.google.com/detail/xyz').readable === false);
   ok('checkReadableUrl refuses file:// without fallback permission', LR.checkReadableUrl('file:///tmp/test.html').readable === false);
 
+  ok('detectSupportedPlatform detects C3iHub, PicoCTF, CTFd, and approved origins',
+    LR.detectSupportedPlatform('https://ctf.c3ihub.org/challenges', {}).supported === true &&
+    LR.detectSupportedPlatform('https://play.picoctf.org/practice/challenge/1', {}).supported === true &&
+    LR.detectSupportedPlatform('https://demo.ctfd.io/challenges', {}).supported === true &&
+    LR.detectSupportedPlatform('https://custom-ctf.example.org/panel', {}, ['https://custom-ctf.example.org/*']).supported === true &&
+    LR.detectSupportedPlatform('https://unrelated-news.example.com/article', {}, []).supported === false
+  );
+
   var parsedCtx = LR.extractChallengeContextFromSnapshot({
     pageTitle: 'Challenges | C3iHub IIT Kanpur',
-    sourceUrl: 'https://ctf.c3ihub.org/challenges',
+    sourceUrl: 'https://ctf.c3ihub.org/challenges?id=12&token=secret_jwt',
     sourceHost: 'ctf.c3ihub.org',
     headings: ['Layer Cake'],
+    codeBlocks: ['QzNpe3Rlc3RfY29kZWJsb2NrfQ=='],
     visibleText: 'Layer Cake\n300 pts · Medium\nDecode the attached archive.\nFlag format: C3i{...}\nHint 1: Check trailing bytes.\nConnect: nc chal.c3ihub.org 9001',
     links: [{ name: 'layer.zip', url: 'https://ctf.c3ihub.org/files/layer.zip' }]
   });
-  ok('extractChallengeContextFromSnapshot parses competition and title', parsedCtx.competition.indexOf('C3iHub') >= 0 && parsedCtx.title === 'Layer Cake');
-  ok('extractChallengeContextFromSnapshot parses points, difficulty, and flagFormat', parsedCtx.points === '300' && parsedCtx.difficulty === 'Medium' && parsedCtx.flagFormat === 'C3i{...}');
+  ok('extractChallengeContextFromSnapshot parses competition, title, and strips sensitive URL tokens',
+    parsedCtx.competition.indexOf('C3iHub') >= 0 &&
+    parsedCtx.title === 'Layer Cake' &&
+    parsedCtx.sourceUrl.indexOf('secret_jwt') === -1 &&
+    parsedCtx.sourceUrl.indexOf('id=12') >= 0
+  );
+  ok('extractChallengeContextFromSnapshot parses points, difficulty, flagFormat, and codeBlocks',
+    parsedCtx.points === '300' &&
+    parsedCtx.difficulty === 'Medium' &&
+    parsedCtx.flagFormat === 'C3i{...}' &&
+    Array.isArray(parsedCtx.codeBlocks) && parsedCtx.codeBlocks.length === 1 &&
+    parsedCtx.artifact === 'QzNpe3Rlc3RfY29kZWJsb2NrfQ=='
+  );
   ok('extractChallengeContextFromSnapshot parses hints, files, and nc target', parsedCtx.hints.length === 1 && parsedCtx.files.length === 1 && parsedCtx.target === 'chal.c3ihub.org:9001');
+  ok('isMeaningfulChallengeContext validates genuine challenge and rejects empty chrome', LR.isMeaningfulChallengeContext(parsedCtx) === true && LR.isMeaningfulChallengeContext({ title: 'Home', description: 'nav' }) === false);
+
+  var dupStore = {};
+  var d1 = LR.shouldSkipDuplicateImport(parsedCtx, dupStore, 60000);
+  dupStore[d1.fingerprint] = Date.now();
+  var d2 = LR.shouldSkipDuplicateImport(parsedCtx, dupStore, 60000);
+  dupStore[d1.fingerprint] = Date.now() - 120000;
+  var d3 = LR.shouldSkipDuplicateImport(parsedCtx, dupStore, 60000);
+  ok('Duplicate import skipped within TTL and re-allowed after TTL expiry', d1.skip === false && d2.skip === true && d3.skip === false);
 
   var liveDashUrl = LR.buildDashboardLiveUrl('http://127.0.0.1:3000/dashboard/index.html', parsedCtx);
   ok('buildDashboardLiveUrl targets #live?ctx= safely', liveDashUrl.indexOf('http://127.0.0.1:3000/dashboard/index.html#live?ctx=') === 0);
   var safeFallbackUrl = LR.buildDashboardLiveUrl('javascript:alert(1)', parsedCtx);
   ok('buildDashboardLiveUrl rejects non-http dashboard URL', safeFallbackUrl.indexOf('http://localhost:8788/#live?ctx=') === 0);
 
-  console.log('\n' + pass + ' passed, ' + fail + ' failed');
-  process.exit(fail ? 1 : 0);
+  /* 14. Background service worker auto-import, duplicate skip, pause/disable, and permission guard */
+  var bgStorage = {
+    ctfm_auto_read_enabled: true,
+    ctfm_auto_read_paused: false,
+    ctfm_auto_open_dashboard: true,
+    ctfm_dashboard_url: 'http://127.0.0.1:3000/dashboard/index.html',
+    ctfm_approved_origins: []
+  };
+  var grantedSet = { 'https://ctf.c3ihub.org/*': true };
+  var fakeTabs = [];
+  var updatedTabs = [];
+  global.chrome = {
+    runtime: { lastError: null, onInstalled: { addListener: function () {} }, onStartup: { addListener: function () {} }, onMessage: { addListener: function () {} } },
+    contextMenus: { removeAll: function (cb) { if (cb) cb(); }, create: function () {}, onClicked: { addListener: function () {} } },
+    action: { setBadgeText: function () {}, setBadgeBackgroundColor: function () {} },
+    storage: {
+      local: {
+        get: function (keys, cb) { cb(Object.assign({}, bgStorage)); },
+        set: function (obj, cb) { Object.assign(bgStorage, obj); if (cb) cb(); }
+      }
+    },
+    permissions: {
+      contains: function (q, cb) {
+        var org = q && q.origins && q.origins[0];
+        cb(Boolean(grantedSet[org]));
+      }
+    },
+    tabs: {
+      onUpdated: { addListener: function () {} },
+      query: function (q, cb) { cb(fakeTabs.slice()); },
+      get: function (id, cb) { cb(fakeTabs.find(function (t) { return t.id === id; }) || null); },
+      create: function (opts, cb) {
+        var t = { id: 901, url: opts.url };
+        fakeTabs.push(t);
+        cb(t);
+      },
+      update: function (id, opts, cb) {
+        updatedTabs.push({ id: id, url: opts.url });
+        var t = fakeTabs.find(function (x) { return x.id === id; });
+        if (t) t.url = opts.url;
+        if (cb) cb(t);
+      }
+    }
+  };
+  require('../extension/background.js');
+  var BG = global.CTFBackground;
+  var sampleSnap = {
+    pageTitle: 'Challenges | C3iHub IIT Kanpur',
+    sourceUrl: 'https://ctf.c3ihub.org/challenges/5',
+    sourceHost: 'ctf.c3ihub.org',
+    headings: ['XOR Vault'],
+    codeBlocks: ['666c61677b786f727d'],
+    visibleText: 'XOR Vault\n250 pts · Easy\nDecrypt this hex cipher.\nFlag format: C3i{...}',
+    links: [{ name: 'vault.txt', url: 'https://ctf.c3ihub.org/files/vault.txt' }]
+  };
+
+  return BG.processSnapshot(sampleSnap, { manual: false }).then(async function (res1) {
+    ok('background auto-imports supported permitted challenge and creates #live tab',
+      res1.status === 'imported' &&
+      res1.routed === true &&
+      fakeTabs.length === 1 &&
+      fakeTabs[0].url.indexOf('#live?ctx=') >= 0 &&
+      bgStorage.ctfm_live_status.state === 'imported'
+    );
+
+    var resDup = await BG.processSnapshot(sampleSnap, { manual: false });
+    ok('background skips duplicate challenge revisit automatically', resDup.status === 'duplicate_skipped');
+
+    var snap2 = Object.assign({}, sampleSnap, { headings: ['RSA Pad'], sourceUrl: 'https://ctf.c3ihub.org/challenges/6', visibleText: 'RSA Pad\n400 pts · Hard\nFactor modulus N to get C3i{rsa_ok}' });
+    var res2 = await BG.processSnapshot(snap2, { manual: false });
+    ok('background reuses existing dashboard #live tab on next new challenge', res2.status === 'imported' && updatedTabs.length === 1 && updatedTabs[0].id === 901);
+
+    bgStorage.ctfm_auto_read_paused = true;
+    var resPaused = await BG.processSnapshot(snap2, { manual: false });
+    ok('background respects Pause toggle', resPaused.status === 'paused');
+    bgStorage.ctfm_auto_read_paused = false;
+
+    bgStorage.ctfm_auto_read_enabled = false;
+    var resDisabled = await BG.processSnapshot(snap2, { manual: false });
+    ok('background respects Auto-Read Disabled toggle', resDisabled.status === 'disabled');
+    bgStorage.ctfm_auto_read_enabled = true;
+
+    var snapUnpermitted = Object.assign({}, sampleSnap, { sourceUrl: 'https://play.picoctf.org/practice/1', sourceHost: 'play.picoctf.org' });
+    var resPerm = await BG.processSnapshot(snapUnpermitted, { manual: false });
+    ok('background refuses auto-read without explicit optional_host_permissions consent', resPerm.status === 'permission_needed');
+
+    grantedSet['https://unrelated.example.com/*'] = true;
+    var snapUnsupported = Object.assign({}, sampleSnap, { pageTitle: 'News Blog', sourceUrl: 'https://unrelated.example.com/post', sourceHost: 'unrelated.example.com', platformHints: {} });
+    var resUnsup = await BG.processSnapshot(snapUnsupported, { manual: false });
+    ok('background skips unsupported non-approved pages safely', resUnsup.status === 'unsupported');
+
+    console.log('\n' + pass + ' passed, ' + fail + ' failed');
+    process.exit(fail ? 1 : 0);
+  });
 }).catch(function (e) {
   console.error(e);
   process.exit(1);

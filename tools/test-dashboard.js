@@ -421,6 +421,10 @@ async function runAsyncChecks() {
     title: 'Encoded Note',
     description: 'Decode the token.',
     flagFormat: 'C3i{...}',
+    codeBlocks: ['V0hBVF9JU19USElTXw=='],
+    importMode: 'auto',
+    extractedAt: '2026-12-09T12:00:00.000Z',
+    sourceUrl: 'https://ctf.c3ihub.org/challenges',
     artifact: Buffer.from('C3i{ws_live_check}', 'utf8').toString('base64')
   });
   mainEl.innerHTML = '';
@@ -431,13 +435,41 @@ async function runAsyncChecks() {
     !!findById(mainEl, 'liveEvidencePanel') &&
     !!findById(mainEl, 'liveTechnicalPanel')
   );
+  const areaNav = findById(mainEl, 'liveAreaNav');
+  const importBanner = findById(mainEl, 'liveImportBanner');
+  const loadingBar = findById(mainEl, 'liveLoadingBar');
+  ok('V45 Live Workspace renders 4-area quick navigation bar', !!areaNav && areaNav.querySelectorAll('.live-area-btn').length === 4);
+  ok('V45 Live Workspace renders import banner and loading indicator', !!importBanner && importBanner.querySelector('strong') && !!loadingBar);
+  const ctxPanel = findById(mainEl, 'liveContextPanel');
+  ok('V45 Challenge Context displays captured codeBlocks section', !!ctxPanel && ctxPanel.querySelectorAll('.live-code-block').length === 1);
   const evPanel = findById(mainEl, 'liveEvidencePanel');
   const candTexts = evPanel ? evPanel.querySelectorAll('code').map((c) => c.textContent) : [];
   ok('Live Workspace surfaces decoded C3i flag candidate from imported ctx', candTexts.includes('C3i{ws_live_check}'));
+
+  /* ---- V45 Dark-theme native form controls, responsive breakpoints & reduced-motion ---- */
+  const dashCss = fs.readFileSync(path.resolve(__dirname, '../dashboard/css/style.css'), 'utf8');
+  const extCss = fs.readFileSync(path.resolve(__dirname, '../extension/css/popup.css'), 'utf8');
+  ok('dashboard/css/style.css enforces dark color-scheme and dark select options',
+    dashCss.includes('color-scheme: dark') &&
+    dashCss.includes('select option') &&
+    dashCss.includes('background-color: #0b1324') &&
+    dashCss.includes('::-webkit-scrollbar')
+  );
+  ok('extension/css/popup.css enforces dark color-scheme and dark select options',
+    extCss.includes('color-scheme: dark') &&
+    extCss.includes('select option') &&
+    extCss.includes('background-color: #0b1324')
+  );
+  ok('dashboard/css/style.css retains responsive 800px/600px breakpoints and reduced-motion guard',
+    dashCss.includes('@media (max-width: 800px)') &&
+    dashCss.includes('@media (max-width: 600px)') &&
+    dashCss.includes('@media (prefers-reduced-motion: reduce)')
+  );
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed (dashboard UI tests)');
   process.exit(fail ? 1 : 0);
 }
 
 runAsyncChecks().catch((e) => { console.error(e); process.exit(1); });
+
 

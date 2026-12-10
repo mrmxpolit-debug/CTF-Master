@@ -10,6 +10,19 @@ function safeDashboardUrl(raw) {
   return null;
 }
 
+function normalizeOriginPattern(raw) {
+  if (typeof window !== 'undefined' && window.CTFLiveReader && typeof window.CTFLiveReader.toOriginPattern === 'function') {
+    return window.CTFLiveReader.toOriginPattern(raw);
+  }
+  try {
+    var u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.origin + '/*';
+  } catch (e) {
+    return null;
+  }
+}
+
 function clearNotice(container) {
   if (!container) return;
   if (container._noticeTimer) {
@@ -61,15 +74,128 @@ document.addEventListener('DOMContentLoaded', function () {
   var savedMsg = document.getElementById('savedMsg');
   var savedDash = document.getElementById('savedDash');
 
-  chrome.storage.local.get(['ctfm_patterns', 'ctfm_dashboard_url'], function (r) {
+  var autoCard = document.getElementById('autoReaderCard');
+  var autoEnabled = document.getElementById('autoReadEnabled');
+  var autoPaused = document.getElementById('autoReadPaused');
+  var autoOpenDash = document.getElementById('autoOpenDashboard');
+  var saveAutoBtn = document.getElementById('saveAutoReader');
+  var newOriginInput = document.getElementById('newOriginInput');
+  var grantOriginBtn = document.getElementById('grantOriginBtn');
+  var originsListEl = document.getElementById('approvedOriginsList');
+
+  function renderApprovedOrigins(list) {
+    if (!originsListEl) return;
+    originsListEl.innerHTML = '';
+    var arr = Array.isArray(list) ? list : [];
+    if (!arr.length) {
+      var empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'No sites approved for background auto-reading yet. Approve a site here or from the popup.';
+      originsListEl.appendChild(empty);
+      return;
+    }
+    arr.forEach(function (originPattern) {
+      var row = document.createElement('div');
+      row.className = 'origin-row';
+      var code = document.createElement('code');
+      code.textContent = originPattern;
+      var revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'btn btn-xs danger';
+      revokeBtn.textContent = 'Revoke';
+      revokeBtn.onclick = function () {
+        var removeFromStorage = function () {
+          chrome.storage.local.get('ctfm_approved_origins', function (cur) {
+            var updated = (Array.isArray(cur && cur.ctfm_approved_origins) ? cur.ctfm_approved_origins : [])
+              .filter(function (o) { return o !== originPattern; });
+            chrome.storage.local.set({ ctfm_approved_origins: updated }, function () {
+              renderApprovedOrigins(updated);
+              showNotice(autoCard, 'Revoked auto-read access for ' + originPattern, 'info', 2500);
+            });
+          });
+        };
+        if (chrome.permissions && typeof chrome.permissions.remove === 'function') {
+          chrome.permissions.remove({ origins: [originPattern] }, removeFromStorage);
+        } else {
+          removeFromStorage();
+        }
+      };
+      row.appendChild(code);
+      row.appendChild(revokeBtn);
+      originsListEl.appendChild(row);
+    });
+  }
+
+  chrome.storage.local.get([
+    'ctfm_patterns',
+    'ctfm_dashboard_url',
+    'ctfm_auto_read_enabled',
+    'ctfm_auto_read_paused',
+    'ctfm_auto_open_dashboard',
+    'ctfm_approved_origins'
+  ], function (r) {
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
       showNotice(patCard, 'Could not load saved settings: ' + chrome.runtime.lastError.message, 'error');
       return;
     }
     var data = r || {};
-    if (Array.isArray(data.ctfm_patterns)) pat.value = data.ctfm_patterns.join('\n');
-    dash.value = data.ctfm_dashboard_url || 'http://localhost:8788/';
+    if (pat && Array.isArray(data.ctfm_patterns)) pat.value = data.ctfm_patterns.join('\n');
+    if (dash) dash.value = data.ctfm_dashboard_url || 'http://localhost:8788/';
+    if (autoEnabled) autoEnabled.checked = data.ctfm_auto_read_enabled !== false;
+    if (autoPaused) autoPaused.checked = data.ctfm_auto_read_paused === true;
+    if (autoOpenDash) autoOpenDash.checked = data.ctfm_auto_open_dashboard !== false;
+    renderApprovedOrigins(data.ctfm_approved_origins || []);
   });
+
+  if (saveAutoBtn && autoCard) {
+    saveAutoBtn.onclick = function () {
+      clearNotice(autoCard);
+      chrome.storage.local.set({
+        ctfm_auto_read_enabled: autoEnabled ? Boolean(autoEnabled.checked) : true,
+        ctfm_auto_read_paused: autoPaused ? Boolean(autoPaused.checked) : false,
+        ctfm_auto_open_dashboard: autoOpenDash ? Boolean(autoOpenDash.checked) : true
+      }, function () {
+        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+          showNotice(autoCard, 'Could not save reader settings: ' + chrome.runtime.lastError.message, 'error');
+          return;
+        }
+        showNotice(autoCard, 'Automatic Live Reader preferences saved.', 'success', 2500);
+      });
+    };
+  }
+
+  if (grantOriginBtn && newOriginInput && autoCard) {
+    grantOriginBtn.onclick = function () {
+      clearNotice(autoCard);
+      var originPattern = normalizeOriginPattern(newOriginInput.value);
+      if (!originPattern) {
+        showNotice(autoCard, 'Enter a valid http:// or https:// site URL (e.g. https://ctf.c3ihub.org).', 'error');
+        return;
+      }
+      var saveOrigin = function () {
+        chrome.storage.local.get('ctfm_approved_origins', function (cur) {
+          var arr = Array.isArray(cur && cur.ctfm_approved_origins) ? cur.ctfm_approved_origins : [];
+          if (arr.indexOf(originPattern) < 0) arr.push(originPattern);
+          chrome.storage.local.set({ ctfm_approved_origins: arr }, function () {
+            newOriginInput.value = '';
+            renderApprovedOrigins(arr);
+            showNotice(autoCard, 'Approved ' + originPattern + ' for automatic challenge reading.', 'success', 2800);
+          });
+        });
+      };
+      if (chrome.permissions && typeof chrome.permissions.request === 'function') {
+        chrome.permissions.request({ origins: [originPattern] }, function (granted) {
+          if (!granted) {
+            showNotice(autoCard, 'Browser site permission was declined for ' + originPattern + '.', 'warning');
+            return;
+          }
+          saveOrigin();
+        });
+      } else {
+        saveOrigin();
+      }
+    };
+  }
 
   saveBtn.onclick = function () {
     clearNotice(patCard);

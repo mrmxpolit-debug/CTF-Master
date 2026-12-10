@@ -162,6 +162,14 @@
       if (pm) points = pm[0];
     }
 
+    var codeBlocks = [];
+    if (Array.isArray(clean.codeBlocks)) {
+      for (var cb = 0; cb < clean.codeBlocks.length && codeBlocks.length < 15; cb++) {
+        var cbs = clampStr(clean.codeBlocks[cb], 12000).trim();
+        if (cbs) codeBlocks.push(cbs);
+      }
+    }
+
     return {
       competition: clampStr(clean.competition, 160).trim(),
       title: clampStr(clean.title, 200).trim(),
@@ -172,6 +180,7 @@
       flagFormat: clampStr(clean.flagFormat, 160).trim(),
       hints: hints,
       files: files,
+      codeBlocks: codeBlocks,
       artifact: clampStr(clean.artifact, MAX_FIELD_CHARS).trim(),
       target: clampStr(clean.target, 500).trim(),
       sourceUrl: safeHttpUrl(clean.sourceUrl || clean.url || ''),
@@ -331,7 +340,7 @@
   };
 
   function detectCategory(ctx, fileAnalyses) {
-    var text = [ctx.title, ctx.description, (ctx.hints || []).join('\n'), ctx.artifact, ctx.rawText].join('\n');
+    var text = [ctx.title, ctx.description, (ctx.hints || []).join('\n'), (ctx.codeBlocks || []).join('\n'), ctx.artifact, ctx.rawText].join('\n');
     var scores = {};
     LIVE_CATEGORIES.forEach(function (c) { scores[c] = 0; });
     var signals = [];
@@ -768,7 +777,7 @@
       customPatterns.unshift(matcher.scanRegex);
     }
 
-    var primaryText = [ctx.artifact, ctx.description, (ctx.hints || []).join('\n'), ctx.rawText].filter(Boolean).join('\n');
+    var primaryText = [ctx.artifact, ctx.description, (ctx.hints || []).join('\n'), (ctx.codeBlocks || []).join('\n'), ctx.rawText].filter(Boolean).join('\n');
 
     // 1. Direct Flag Scan across text & attached files
     if (C && primaryText.trim()) {
@@ -852,6 +861,15 @@
 
     // 3. Encoding Detection & Auto-Solver on artifact (or high-signal tokens in description)
     var artifactToSolve = ctx.artifact || '';
+    if (!artifactToSolve && ctx.codeBlocks && ctx.codeBlocks.length) {
+      for (var cbi = 0; cbi < ctx.codeBlocks.length; cbi++) {
+        var blk = ctx.codeBlocks[cbi].trim();
+        if (/^[A-Za-z0-9+/=_-]{12,}$|^[0-9a-fA-F\s]{12,}$|^eyJ[A-Za-z0-9_-]+\./.test(blk)) {
+          artifactToSolve = blk;
+          break;
+        }
+      }
+    }
     if (!artifactToSolve && primaryText) {
       // Check if description contains an obvious JWT or Base64/Hex token
       var jwtMatch = primaryText.match(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/);
